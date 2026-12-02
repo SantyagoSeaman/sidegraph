@@ -53,8 +53,8 @@ host, and nothing else: no change to PATH and no PowerShell 7.
 
 - Both MCP launchers start `uvx` (`uv` in the development manifest) directly with an
   argument list, so no shell is involved. Their `--repo-root` argument anchors the server
-  to the project: `CLAUDE_PROJECT_DIR` when set, else the git top-level, else the working
-  directory.
+  to the git top-level when available. Claude Code also uses `CLAUDE_PROJECT_DIR` when it names
+  an existing directory. Outside a repository, the working directory is the fallback.
 - Claude Code runs its hooks through Git Bash, which it finds itself.
 - Codex hooks carry a PowerShell `commandWindows` next to the POSIX command. Codex runs it
   with `pwsh` when PowerShell 7 is installed and with Windows PowerShell 5.1 otherwise, and

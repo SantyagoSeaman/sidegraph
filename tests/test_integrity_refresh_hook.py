@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,21 +20,19 @@ import pytest
 
 import sidegraph.host.hooks as hooks
 from sidegraph import githooks, integrity
+from sidegraph.cli import doctor_main
 from sidegraph.integrity import CHECKS, Inputs
 from sidegraph.store import Store
 from tests import githooks_support
 from tests.githooks_support import HOOKS, git
 from tests.test_cli_init_hooks import init, init_main
+from tests.test_host_integrity import assert_human_notice
 
 sandbox = githooks_support.sandbox  # the fixture, bound by name so that test arguments find it
 
 NOW = datetime.now(UTC)
 CHECK = "refresh-hook-missing"
-LINE = (
-    "Sidegraph: no git hook keeps the code graph fresh in this repository, so it goes stale as "
-    "code changes. Ask the user whether to install one (`sidegraph-init --hooks`) or to turn "
-    "this reminder off (`sidegraph-init --no-hooks`); do not install it unasked."
-)
+MISSING_MARKER = "no git hook keeps the code graph fresh"
 NOTICE = (
     "Sidegraph: no git hook keeps the code graph fresh in this repository, so it goes stale as "
     "code changes. Install it with `sidegraph-init --hooks`, or stop this reminder with "
@@ -76,17 +77,17 @@ def install(sb, repo: Path) -> None:
     githooks.install(info, graphify=str(sb.fake_bin / "graphify"))
 
 
-def test_the_check_is_for_the_session_only():  # its slot is pinned by test_integrity's order test
-    assert detector().surfaces == frozenset({"session"})
+def test_the_missing_hook_check_is_for_session_and_doctor():
+    assert detector().surfaces == frozenset({"session", "doctor"})
 
 
-def test_t11_no_hooks_and_a_graph_gives_the_line_and_the_notice(sandbox):
+def test_t11_no_hooks_and_a_graph_gives_the_notice(sandbox):
     _repo, store_dir, graph = project(sandbox)
     problem = detector().detect(inputs(store_dir, graph))
     assert problem is not None
     assert problem.check == CHECK
     assert problem.severity == "advisory"
-    assert problem.line == LINE
+    assert problem.line is None
     assert problem.notice == NOTICE
     assert problem.fix == "sidegraph-init --hooks"
     assert problem.summary == "no git hook keeps the code graph fresh"
@@ -219,12 +220,16 @@ def start_session(monkeypatch, capsys, store_dir: Path, graph: Path) -> dict:
     return json.loads(capsys.readouterr().out)
 
 
-def test_session_start_tells_the_model_and_the_human(sandbox, monkeypatch, capsys):
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_missing_hook_notice_is_user_only_and_doctor_reports_it(sandbox, monkeypatch, capsys, host):
     _repo, store_dir, graph = project(sandbox)
     Store(store_dir).close()
-    out = start_session(monkeypatch, capsys, store_dir, graph)
-    assert LINE in out["hookSpecificOutput"]["additionalContext"]
-    assert NOTICE in out["systemMessage"]
+    assert_human_notice(
+        monkeypatch, capsys, store_dir, graph=graph, host=host, marker=MISSING_MARKER
+    )
+    assert doctor_main(["--db", str(store_dir), "--graph", str(graph), "--check", "--json"]) == 0
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    assert any(f["code"] == CHECK and "sidegraph-init --hooks" in f["detail"] for f in findings)
 
 
 def test_session_start_is_quiet_once_the_hook_is_installed_or_declined(
@@ -234,13 +239,14 @@ def test_session_start_is_quiet_once_the_hook_is_installed_or_declined(
     Store(store_dir).close()
     install(sandbox, repo)
     out = start_session(monkeypatch, capsys, store_dir, graph)
-    assert LINE not in out["hookSpecificOutput"]["additionalContext"]
+    assert MISSING_MARKER not in out["hookSpecificOutput"]["additionalContext"]
     assert "systemMessage" not in out or NOTICE not in out["systemMessage"]
     other, other_store, other_graph = project(sandbox, "other")
     Store(other_store).close()
     githooks.record_choice(other, declined=True)
     out = start_session(monkeypatch, capsys, other_store, other_graph)
-    assert LINE not in out["hookSpecificOutput"]["additionalContext"]
+    assert NOTICE not in out.get("systemMessage", "")
+    assert MISSING_MARKER not in out["hookSpecificOutput"]["additionalContext"]
 
 
 # -- linked worktrees: the one graph the helper rebuilds is the main checkout's -----------------
@@ -296,12 +302,6 @@ def test_a_worktree_with_no_main_checkout_is_not_run(sandbox):
 
 
 OUTDATED = "refresh-helper-outdated"
-OUTDATED_LINE = (
-    "Sidegraph: the graph refresh hook in this repository runs Graphify without "
-    "GRAPHIFY_NO_AUTO_REFRESH=1, so Graphify 0.9.87 and later can rewrite the agent skills they "
-    "installed on the first rebuild after an upgrade. Ask the user to run `sidegraph-init`, "
-    "which refreshes the helper and keeps their recorded hook choice; do not run it unasked."
-)
 OUTDATED_NOTICE = (
     "Sidegraph: the graph refresh hook's helper is out of date: it runs Graphify without "
     "GRAPHIFY_NO_AUTO_REFRESH=1, so Graphify 0.9.87 and later can rewrite your agent skills "
@@ -341,10 +341,28 @@ def test_an_older_helper_is_reported_and_sidegraph_init_clears_it(sandbox, monke
         "advisory",
         "sidegraph-init",
     )
-    assert (problem.line, problem.notice) == (OUTDATED_LINE, OUTDATED_NOTICE)
+    assert (problem.line, problem.notice) == (None, OUTDATED_NOTICE)
     assert problem.findings == ((str(info.helper), OUTDATED_DETAIL),)
     init(repo, monkeypatch, capsys)
     assert outdated_detector().detect(inputs(store_dir, graph)) is None
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_missing_refresh_variable_notice_is_user_only_and_doctor_reports_it(
+    sandbox, monkeypatch, capsys, host
+):
+    repo, store_dir, graph = project(sandbox)
+    Store(store_dir).close()
+    install(sandbox, repo)
+    write_old_helper(sandbox, repo)
+    assert_human_notice(
+        monkeypatch, capsys, store_dir, graph=graph, host=host, marker="Graphify 0.9.87 and later"
+    )
+    assert doctor_main(["--db", str(store_dir), "--graph", str(graph), "--check", "--json"]) == 2
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    assert any(
+        f["code"] == OUTDATED and "GRAPHIFY_NO_AUTO_REFRESH=1" in f["detail"] for f in findings
+    )
 
 
 def test_sidegraph_init_refreshes_the_helper_and_keeps_a_recorded_decline(
@@ -557,11 +575,269 @@ def test_directory_lock_helper_is_reported_and_init_repairs_it(
     problem = outdated_detector().detect(inputs(store_dir, graph))
     assert problem is not None
     assert "lock" in problem.findings[0][1]
-    assert "without GRAPHIFY_NO_AUTO_REFRESH" not in problem.line
+    assert problem.line is None
     init(repo, monkeypatch, capsys)
     assert outdated_detector().detect(inputs(store_dir, graph)) is None
     assert choice_of(repo) == "false"
     assert {h: (info.hooks_dir / h).read_bytes() for h in githooks.HOOKS} == before
+
+
+@pytest.mark.parametrize(
+    ("version_body", "notice_due"),
+    [
+        ("printf '%s\\n' 'mkdir (uutils coreutils) 0.10.0'", True),
+        ("printf '%s\\n' 'mkdir (GNU coreutils) 9.7'", False),
+        ("printf '%s\\n' 'mkdir (GNU coreutils) 9.7' 'Based on uutils'; exit 0", False),
+        ("printf '%s\\n' 'mkdir (uutils coreutils) 0.10.0'; exit 1", False),
+        ("exit 64", False),
+    ],
+    ids=["uutils", "gnu", "unrelated-uutils-text", "failed-uutils-probe", "bsd"],
+)
+def test_directory_lock_only_notifies_the_user_with_uutils(
+    sandbox, monkeypatch, capsys, version_body, notice_due
+):
+    repo, store_dir, graph = project(sandbox)
+    with Store(store_dir):
+        pass
+    install(sandbox, repo)
+    info = githooks.repo_info(repo)
+    assert info is not None
+    info.helper.write_text(
+        '#!/bin/sh\ntake() { mkdir "$lock" 2>/dev/null; }\n'
+        'GRAPHIFY_NO_AUTO_REFRESH=1 "$graphify" update .\n'
+    )
+    write_executable(
+        sandbox.fake_bin / "mkdir",
+        '#!/bin/sh\n[ "$1" = --version ] || exit 99\n' + version_body + "\n",
+    )
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("SIDEGRAPH_DIR", str(store_dir))
+    monkeypatch.setenv("SIDEGRAPH_GRAPH", str(graph))
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    # A shell-script fake mkdir can take longer than the product's cap to start on a loaded
+    # test machine; the cap itself is covered by the budget tests below.
+    monkeypatch.setattr(githooks, "MKDIR_PROBE_CAP_SECONDS", 5.0)
+    hooks.session_start()
+
+    reply = json.loads(capsys.readouterr().out)
+    context = reply["hookSpecificOutput"]["additionalContext"]
+    assert "uutils" not in context
+    assert "directory-based locking" not in context
+    notice = reply.get("systemMessage", "")
+    assert ("uutils" in notice) is notice_due
+    if notice_due:
+        assert "at the same time" in notice and "`sidegraph-init`" in notice
+    assert doctor_main(["--db", str(store_dir), "--graph", str(graph), "--check"]) == 2
+    report = capsys.readouterr().out
+    assert OUTDATED in report
+    assert "uutils mkdir" in report and "at the same time" in report
+    assert "`sidegraph-init`" in report
+
+
+@pytest.mark.parametrize("vendor", ["GNU", "uutils"])
+def test_combined_helper_defects_keep_the_missing_variable_notice(
+    sandbox, monkeypatch, capsys, vendor
+):
+    repo, store_dir, graph = project(sandbox)
+    Store(store_dir).close()
+    install(sandbox, repo)
+    info = write_old_helper(sandbox, repo)
+    info.helper.write_text('#!/bin/sh\nmkdir "$lock" || exit 0\n"$graphify" update .\n')
+    monkeypatch.setattr(
+        githooks, "helper_mkdir_is_uutils", lambda _info, *, timeout: vendor == "uutils"
+    )
+    notice = start_session(monkeypatch, capsys, store_dir, graph).get("systemMessage", "")
+    assert "GRAPHIFY_NO_AUTO_REFRESH=1" in notice
+    assert ("two graph rebuilds" in notice) is (vendor == "uutils")
+    assert doctor_main(["--db", str(store_dir), "--graph", str(graph), "--json"]) == 0
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    details = [finding["detail"] for finding in findings if finding["code"] == OUTDATED]
+    assert any("GRAPHIFY_NO_AUTO_REFRESH=1" in detail for detail in details)
+    assert any("two graph rebuilds" in detail for detail in details)
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_linked_worktree_gets_the_main_checkouts_uutils_notice(sandbox, monkeypatch, capsys, host):
+    repo, store_dir, graph = project(sandbox)
+    _wt, wt_store = worktree_project(sandbox, repo)
+    install(sandbox, repo)
+    info = githooks.repo_info(repo)
+    assert info is not None
+    info.helper.write_text(
+        '#!/bin/sh\nmkdir "$lock" || exit 0\nGRAPHIFY_NO_AUTO_REFRESH=1 "$graphify" update .\n'
+    )
+    write_executable(
+        sandbox.fake_bin / "mkdir", "#!/bin/sh\nprintf '%s\\n' 'mkdir (uutils coreutils) 1'\n"
+    )
+    for store_path in (store_dir, wt_store):
+        Store(store_path).close()
+        assert_human_notice(
+            monkeypatch, capsys, store_path, graph=graph, host=host, marker="two graph rebuilds"
+        )
+
+
+def test_mkdir_probe_reads_at_most_64_pipe_bytes_and_reaps_a_noisy_child(sandbox, monkeypatch):
+    repo, _store_dir, _graph = project(sandbox)
+    monkeypatch.setattr(githooks, "MKDIR_PROBE_CAP_SECONDS", 5.0)
+    info = githooks.repo_info(repo)
+    assert info is not None
+    write_executable(
+        sandbox.fake_bin / "mkdir",
+        "#!/bin/sh\nwhile :; do printf '%s\\n' 'mkdir (uutils coreutils) 1'; done\n",
+    )
+    original = subprocess.Popen
+    children = []
+    read_bytes = bytearray()
+
+    class BoundedPipe:
+        def __init__(self, pipe):
+            self.pipe = pipe
+
+        def fileno(self):
+            return self.pipe.fileno()
+
+        def read(self, size):
+            assert 0 < size <= 64 - len(read_bytes)
+            data = self.pipe.read(size)
+            if data:
+                read_bytes.extend(data)
+            return data
+
+        def close(self):
+            self.pipe.close()
+
+    def launch(argv, **kwargs):
+        assert argv == ["mkdir", "--version"]
+        assert kwargs["cwd"] == repo
+        assert kwargs["stdout"] == subprocess.PIPE and kwargs["bufsize"] == 0
+        child = original(argv, **kwargs)
+        children.append(child)
+        child.stdout = BoundedPipe(child.stdout)
+        return child
+
+    monkeypatch.setattr(githooks.subprocess, "Popen", launch)
+    assert not githooks.helper_mkdir_is_uutils(info, timeout=1)
+    assert len(read_bytes) == 64
+    (child,) = children
+    assert child.returncode is not None
+
+
+def test_mkdir_probe_kills_and_reaps_a_child_that_has_no_output(sandbox, monkeypatch):
+    repo, _store_dir, _graph = project(sandbox)
+    info = githooks.repo_info(repo)
+    assert info is not None
+    write_executable(sandbox.fake_bin / "mkdir", "#!/bin/sh\nexec sleep 5\n")
+    original = subprocess.Popen
+    children = []
+
+    def launch(*args, **kwargs):
+        child = original(*args, **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(githooks.subprocess, "Popen", launch)
+    started = time.monotonic()
+    assert not githooks.helper_mkdir_is_uutils(info, timeout=0.15)
+    assert time.monotonic() - started < 1
+    (child,) = children
+    assert child.returncode is not None
+
+
+@pytest.mark.parametrize("lookup_time", [0.055, 0.039], ids=["expired", "under-launch-floor"])
+def test_linked_checkout_lookup_can_use_up_the_mkdir_probe_budget(
+    sandbox, monkeypatch, lookup_time
+):
+    repo, _store_dir, _graph = project(sandbox)
+    worktree, _wt_store = worktree_project(sandbox, repo)
+    info = githooks.repo_info(worktree)
+    assert info is not None and not info.is_main
+    now = 100.0
+
+    def lookup(_store):
+        nonlocal now
+        now += lookup_time
+        return repo
+
+    monkeypatch.setattr(githooks, "main_checkout_root", lookup)
+    monkeypatch.setattr(githooks.time, "monotonic", lambda: now)
+    monkeypatch.setattr(
+        githooks.subprocess, "Popen", lambda *args, **kwargs: pytest.fail("probe ran after lookup")
+    )
+    assert not githooks.helper_mkdir_is_uutils(info, timeout=0.04)
+
+
+def test_mkdir_probe_does_not_launch_after_its_budget_expires(sandbox, monkeypatch):
+    repo, _store_dir, _graph = project(sandbox)
+    info = githooks.repo_info(repo)
+    assert info is not None
+    monkeypatch.setattr(
+        githooks.subprocess,
+        "Popen",
+        lambda *args, **kwargs: pytest.fail("probe ran after deadline"),
+    )
+    assert not githooks.helper_mkdir_is_uutils(info, timeout=0)
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError(), subprocess.TimeoutExpired("mkdir", 0.25)])
+def test_mkdir_probe_is_quiet_on_launch_failure_or_timeout(sandbox, monkeypatch, error):
+    repo, _store_dir, _graph = project(sandbox)
+    info = githooks.repo_info(repo)
+    assert info is not None
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(githooks.subprocess, "Popen", fail)
+    assert not githooks.helper_mkdir_is_uutils(info, timeout=1)
+
+
+@pytest.mark.parametrize("surface", ["doctor", "non-executable-helper"])
+def test_mkdir_probe_is_only_for_a_session_that_runs_the_helper(
+    sandbox, monkeypatch, capsys, surface
+):
+    repo, store_dir, graph = project(sandbox)
+    Store(store_dir).close()
+    install(sandbox, repo)
+    info = githooks.repo_info(repo)
+    assert info is not None
+    info.helper.write_text('#!/bin/sh\nmkdir "$lock" || exit 0\n"$graphify" update .\n')
+    calls = []
+
+    def probe(*args, **kwargs):
+        calls.append(True)
+        return True
+
+    monkeypatch.setattr(githooks, "helper_mkdir_is_uutils", probe)
+    if surface == "doctor":
+        doctor_main(["--db", str(store_dir), "--graph", str(graph), "--json"])
+        findings = json.loads(capsys.readouterr().out)["findings"]
+        assert any(finding["code"] == OUTDATED for finding in findings)
+        assert calls == []
+    else:
+        info.helper.chmod(0o644)
+        if os.access(info.helper, os.X_OK):
+            pytest.skip("filesystem does not track executable permissions")
+        write_executable(info.hooks_dir / "post-commit", f'#!/bin/sh\nsh "{info.helper}"\n')
+        notice = start_session(monkeypatch, capsys, store_dir, graph).get("systemMessage", "")
+        assert "two graph rebuilds" in notice
+        assert calls == [True]
+        init(repo, monkeypatch, capsys)
+        assert "GRAPHIFY_NO_AUTO_REFRESH=1" in info.helper.read_text()
+        assert not githooks.helper_uses_directory_lock(info)
+
+
+def test_doctor_describes_partial_refresh_hook_wiring(sandbox, capsys):
+    repo, store_dir, graph = project(sandbox)
+    Store(store_dir).close()
+    install(sandbox, repo)
+    info = githooks.repo_info(repo)
+    assert info is not None
+    make_partial(repo, info, "post-checkout")
+
+    assert doctor_main(["--db", str(store_dir), "--graph", str(graph), "--json"]) == 0
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    (detail,) = [finding["detail"] for finding in findings if finding["code"] == CHECK]
+    assert "existing hooks still refresh" in detail
 
 
 def test_a_directory_lock_mention_does_not_reinstall_a_custom_current_helper(

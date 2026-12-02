@@ -60,6 +60,7 @@ def test_redirect_is_reconstructable_from_the_journal(
     store.close()
 
     monkeypatch.setenv("SIDEGRAPH_DB", str(db))
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
 
     # 1. SessionStart publishes the key.
@@ -135,6 +136,7 @@ def test_the_whole_chain_leaves_git_clean(tmp_path, monkeypatch, capsys):
     )
 
     monkeypatch.setenv("SIDEGRAPH_DB", str(db))
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"session_id": "clean-1"})))
     hooks.session_start()

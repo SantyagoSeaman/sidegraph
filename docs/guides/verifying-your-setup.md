@@ -21,7 +21,8 @@ you can drop the prefix and use the bare `sidegraph-*` names.
 
 1. Start a fresh interactive agent session in the repository.
 2. On Claude Code, Codex and Muse, confirm that the opening context shows the Sidegraph version
-   and project memory heading. On Grok Build, check its MCP instructions. OpenCode has no
+   and, when the map has entries, the project memory heading. On Grok Build, check its MCP
+   instructions. OpenCode has no
    opening-map check.
 3. Ask the agent to call `get_task_context` for one existing file.
 

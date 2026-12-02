@@ -2,10 +2,9 @@
 
 A subagent starts with no SessionStart context, and Explore and Plan agents load no
 ``CLAUDE.md`` either, so nothing standing tells one that memory exists or how to ask it. This
-hook hands each a short brief: the call to make (``STANDING_SEARCH_INSTRUCTION``, the line
-SessionStart gives the main agent, so the two never drift) and one sentence on what memory
-holds. It carries no records: which ones matter depends on the files the subagent works on,
-and that is what ``get_task_context`` answers.
+hook hands each a short search instruction and one sentence on what memory holds. It carries
+no records: which ones matter depends on the files the subagent works on, and that is what
+``get_task_context`` answers.
 
 It runs once per subagent spawn, so it stays as light as the PreToolUse hook: it reads the
 index through ``HotIndex`` and never constructs a ``Store``. Where the index cannot be used, or
@@ -26,10 +25,21 @@ from ..hot_index import HotIndex
 from ..store_layout import HOOK_BUSY_SECONDS
 from . import hook_log
 from .diagnostics import HookDiagnostics
-from .hooks import STANDING_SEARCH_INSTRUCTION, _read_payload, refuse_arguments
-from .project_anchor import anchor_to_project, take_repo_root_flag
+from .hooks import _read_payload, refuse_arguments
+from .project_anchor import anchor_to_project, claude_project_root, take_repo_root_flag
 
 _EVENT = "SubagentStart"
+
+SUBAGENT_SEARCH_INSTRUCTION = (
+    "Before you search or read files to answer a question about this project or to plan a "
+    'change, call retrieve_decisions(query="…") with a few words that name the topic — '
+    "decisions, gotchas and abandoned approaches are indexed here. For files or symbols you "
+    "are about to change, call get_task_context(files=[…]) with repo-relative paths, or "
+    'get_task_context(entities=[{"name": "…"}]) when you know a symbol\'s name and not its '
+    "file; there is no need to search for the path first. Before a non-trivial change, run "
+    "the sidegraph check-plan skill if it is available. If a tool is listed only by name, "
+    "load it first."
+)
 
 
 def _noun(count: int, word: str) -> str:
@@ -45,7 +55,7 @@ def render_brief(records: int, files: int, mistakes: int) -> str:
     see design/superpowers/specs/2026-10-03-subagent-start-brief-design.md (D2)
     """
     return (
-        f"{STANDING_SEARCH_INSTRUCTION} This project keeps a decision memory (Sidegraph): "
+        f"{SUBAGENT_SEARCH_INSTRUCTION} This project keeps a decision memory (Sidegraph): "
         f"{records} {_noun(records, 'record')} anchored to code in {files} "
         f"{_noun(files, 'file')}, {mistakes} of them recorded mistakes."
     )
@@ -79,7 +89,7 @@ def _answer(diagnostics: HookDiagnostics | None = None, run: hook_log.Run | None
         # something that is not going to happen.
         stage = "store"
         location = resolve_store_location(
-            root=os.environ.get("CLAUDE_PROJECT_DIR"), warn_on_create=False, search_ancestors=True
+            root=claude_project_root(), warn_on_create=False, search_ancestors=True
         )
         stage = "index"
 

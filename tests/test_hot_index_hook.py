@@ -26,6 +26,7 @@ def test_the_hook_prints_nothing_and_writes_nothing_on_a_refused_index(
 ):
     root, store_dir, elsewhere = _broken_project(tmp_path, how)
     monkeypatch.setenv("SIDEGRAPH_DIR", str(store_dir))
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
     before = _snapshot(root, elsewhere)
     outs = []
@@ -94,6 +95,7 @@ def test_a_locked_index_costs_the_hook_one_busy_wait_not_two(tmp_path, monkeypat
     store_dir = root / ".sidegraph"
     _fixture_store(store_dir).close()
     monkeypatch.setenv("SIDEGRAPH_DIR", str(store_dir))
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
     claims: list[str] = []
     touches_tried: list[str] = []
@@ -153,6 +155,7 @@ def test_one_read_opens_the_index_at_most_once(tmp_path, monkeypatch, capsys, in
     if not index_exists:
         (store_dir / "index.db").unlink()
     monkeypatch.setenv("SIDEGRAPH_DIR", str(store_dir))
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
     opens: list[str] = []
     real_open = HotIndex.open

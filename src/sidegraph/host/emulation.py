@@ -23,16 +23,17 @@ from ..server import prepare_reader
 from ..store import Store, _has_existing_store
 from ..store_layout import refuse_outside_store_link
 from . import hooks, mcp_entry, subagent
+from .project_anchor import HOST_FAMILIES, claude_project_root
 
 type HookEvent = Literal[
     "session_start", "pre_tool_use", "agent_brief", "subagent_start", "stop", "mcp_instructions"
 ]
 
 WIRED_ON: dict[str, frozenset[str]] = {
-    "session_start": hooks._HOST_FAMILIES,
+    "session_start": HOST_FAMILIES,
     "pre_tool_use": frozenset({"claude", "grok"}),
     "agent_brief": frozenset({"claude", "grok"}),
-    "subagent_start": hooks._HOST_FAMILIES,
+    "subagent_start": HOST_FAMILIES,
     "stop": frozenset({"claude", "codex", "grok"}),
     "mcp_instructions": frozenset({"grok"}),
 }
@@ -134,12 +135,12 @@ def _session_answer_text(output: str) -> str:
 
 def _hook_location(store_path: Path, host_family: str) -> tuple[StoreLocation, str]:
     """Keep the real hook's path spelling and anchor when it resolves to this store."""
-    project = os.environ.get("CLAUDE_PROJECT_DIR") if host_family != "codex" else None
+    project = claude_project_root(host_family)
     location = resolve_store_location(root=project, warn_on_create=False, search_ancestors=True)
     if os.path.realpath(location.path) == os.path.realpath(store_path):
         root = location.base or project or os.getcwd()
-        if host_family in ("claude", "muse"):
-            # Both hosts provide a project directory, which anchors a relative store path.
+        if host_family == "claude":
+            # Claude's project directory anchors a relative store path.
             location = StoreLocation(os.path.join(root, location.path), location.base)
         return location, root
     # An explicit --db does not change the project a hook's file paths are relative to.

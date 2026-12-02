@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from sidegraph import server
 from sidegraph.engine.reader import GraphifyReader
 from sidegraph.retrieval import (
     Seed,
@@ -110,6 +111,16 @@ def test_a_symbol_named_like_its_file_is_not_the_file_as_a_whole(tmp_path):
     # Nothing is a file record, so the plain order holds, also under a budget for one line.
     assert get_task_context(seeds, store, reader).shown_ids == [mistake.id, adr.id]
     assert get_task_context(seeds, store, reader, _room_for(adr)).shown_ids == [mistake.id]
+
+
+def test_mixed_context_prioritizes_the_named_symbol_with_a_file_like_descriptor(tmp_path):
+    store, reader, e = _files_world(tmp_path)
+    symbol = _record(store, [e["b_sym"]], "symbol-adr", DecisionKind.ADR, age_days=5)
+    mistake = _record(store, [e["qux"]], "qux-gotcha", DecisionKind.GOTCHA)
+    answer = server._get_task_context_impl(
+        store, reader, [B], [{"name": "b.py", "file_path": B}], 0, _room_for(symbol).memory_chars
+    )
+    assert answer.count(symbol.id) == 1 and mistake.id not in answer
 
 
 def test_a_record_bound_to_the_own_nodes_of_two_named_files_is_a_file_record(tmp_path):

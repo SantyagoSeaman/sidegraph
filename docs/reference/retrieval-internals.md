@@ -69,12 +69,14 @@ all sources in the same bucket.
 
 ### Named symbols: what you named comes first
 
-Buckets A and B put the records of a named symbol first. A seed entity is a named symbol
-when an item of `entities` reached it and that item carries a `file_path`, or its name is
-held by exactly one node of the graph. A name with no file that several nodes share names
-nothing; its candidates are still read, as before. A direct record (an accepted decision
-bound to a seed entity) that is bound to a named symbol is a named record, whatever else it
-is bound to.
+Buckets A and B put the records of a named symbol first in both `get_task_context` and
+`query_decisions`. A seed entity qualifies when a name reaches it with a `file_path` or
+when the name resolves to exactly one graph node. An entity mapped to a file's own graph node
+stays outside this symbol group even if the caller names it through a stored alias.
+An ambiguous bare name adds no symbol priority. `get_task_context` reports the ambiguity
+and skips that seed. `query_decisions` reads its candidates in the ordinary order.
+An accepted decision with a direct binding to a named symbol is a named record, whatever
+else it is bound to.
 
 The placement order is: the mistake lines of the named records, their ADR lines, every other
 direct mistake line, the evidence of the mistake lines, the evidence of the named ADRs, then
@@ -362,21 +364,9 @@ The hook uses the shape of `toc_cache` to select its two rendering paths.
   `## Recorded decisions`, up to 10 accepted facts under `## Known facts` and proposals
   within the surfacing window under `## Unratified proposals`.
 
-Neither renderer includes the standing search instruction itself — `host.hooks.session_start`
-prepends it once, at the hook-assembly level, ahead of whichever renderer's text follows, so
-`render_toc`/`top_tier_map` stay pure content formatters (see
-[`reference/hooks.md`](hooks.md#sidegraph-session-start)). The instruction orders the
-decision memory before the search for a question or a plan, not before every grep: *"Before you
-search or read files to answer a question about this project or to plan a change, call
-`retrieve_decisions(query="…")` with a few words that name the topic — decisions, gotchas and
-abandoned approaches are indexed here. For files or symbols you are about to change, call
-`get_task_context(files=[…])` with repo-relative paths, or
-`get_task_context(entities=[{"name": "…"}])` when you know a symbol's name and not its file;
-there is no need to search for the path first. Before a non-trivial change, run the sidegraph
-check-plan skill if it is available. If a tool is listed only by name, load it first."* A `Sidegraph X.Y.Z` line
-follows it, so a session that launched an old install says so in its own context. Both
-degrade gracefully — an empty
-store still gets the instruction, the version line and the header. After the map the hook
+The hook assembles the introduction, a `Sidegraph X.Y.Z` version line and any map text.
+`render_toc` and `top_tier_map` format the map, including its guard and title when a section
+has entries. After the map the hook
 appends the integrity checks' status lines (records awaiting ratification, code drift, a stale
 or missing graph, uncommitted store files and the rest), and sends a notice to the person for
 the problems that need one; the texts and the order are in the
@@ -437,25 +427,32 @@ sections. The on-demand fallback can also show up to eight Graphify communities 
 count, labeled by their highest-degree node, such as `Trader — 42 entities (community 3)`.
 [SessionStart TOC](#sessionstart-toc) · [Surviving refactors](../guides/surviving-refactors.md)
 
-On Grok Build, the MCP server supplies the map through its instructions. With a usable domain
-cache, it can show the global sections. Without one, it sends the standing instruction and
-version. [Grok Build guide](../integrations/grok.md)
+On Grok Build, the MCP server supplies the session map through its instructions. A usable
+domain cache can add the global sections to the introduction and version.
+[Grok Build guide](../integrations/grok.md)
 
-Whichever renderer ran, the `sidegraph-session-start` hook prepends the same **standing
-search instruction**, once, ahead of the rest of the text (not inside either renderer — see
-[`reference/hooks.md`](hooks.md#sidegraph-session-start)):
+The `sidegraph-session-start` hook opens with the introduction below.
+See the [hook reference](hooks.md#sidegraph-session-start).
 
-> Before you search or read files to answer a question about this project or to plan a change,
-> call retrieve_decisions(query="…") with a few words that name the topic — decisions, gotchas and
-> abandoned approaches are indexed here. For files or symbols you are about to change, call
-> get_task_context(files=[…]) with repo-relative paths, or
-> get_task_context(entities=[{"name": "…"}]) when you know a symbol's name and not its file; there
-> is no need to search for the path first. Before a non-trivial change, run the sidegraph
-> check-plan skill if it is available. If a tool is listed only by name, load it first.
+> Sidegraph is a plugin that keeps this project's decision graph: decisions, rejected
+> alternatives and gotchas, anchored to the code and shared by sessions and agents. Use it to
+> learn why things are the way they are before you change them, and to record what you learn.
+>
+> Read: Before you search or read files to answer a question about this project or to plan a
+> change, call retrieve_decisions(query="…") with a few words that name the topic. For files or
+> symbols you are about to change, call get_task_context(files=[…]) with repo-relative paths, or
+> get_task_context(entities=[{"name": "…"}]) when you know a symbol's name and not its file;
+> there is no need to search for the path first. Before a non-trivial change, run the sidegraph
+> check-plan skill if it is available.
+>
+> Record: call propose_decisions for a choice you made, an approach you abandoned or a trap you
+> found; call supersede_decision when a record became false.
+>
+> If a tool is listed only by name, load it first.
 
 Unlike the records the `PreToolUse` hook delivers at the point of reading (see
-[Memory without asking](#memory-without-asking) below), this line is unconditional and is told
-to the agent up front: it asks for memory before the search that answers a question or plans a
+[Memory without asking](#memory-without-asking) below), this instruction is delivered up front.
+It asks for memory before the search that answers a question or plans a
 change, whatever the search tool (bash `find`, an MCP structure query, a search that names no
 file), and does not wait for a call that names a file with records. Without that ordering
 cue agents searched and read first and asked memory second, so the instruction names
@@ -499,9 +496,8 @@ decision's cascade is covered by it and never double-counted), and proposed doma
 the `sidegraph:ratify-decisions` skill (which this line is meant to trigger) for the
 in-session walkthrough.
 
-With an empty store and no graph, this degrades to the standing instruction, the version line,
-the header and a line saying there is no code graph — that's expected, not a bug (see the
-never-crash contract in [`reference/hooks.md`](hooks.md)).
+An empty store with no graph yields the introduction, the version and a line saying there is
+no code graph. See the [hook reference](hooks.md#sidegraph-session-start).
 
 ## Memory without asking
 
@@ -513,7 +509,8 @@ no query. All three read the store's index directly, so each costs a few tens of
   `Grep` call, and before Bash calls admitted by the [reader prefilter](hooks.md#bash-lines). When the call names
   a file that decisions are anchored to, the agent gets that file's top decisions, mistakes first,
   in the same call: two decisions, or three when the first two are mistakes, for at most three
-  files per call. Each file is delivered once per agent, and an agent gets ten files in all; the
+  files per call. Decision gists include a short excerpt of any recorded rejected alternative.
+  Each file is delivered once per agent, and an agent gets ten files in all; the
   count starts again for an agent after its context is compacted or cleared. A call that names no
   file with records gets nothing. `SIDEGRAPH_GREP_NUDGE=off` stops it.
 - **In a subagent's brief.** On an `Agent` call (`Task` on older hosts), the hook reads the files
@@ -525,7 +522,7 @@ no query. All three read the store's index directly, so each costs a few tens of
   and refuses an input a hook changed. The subagent still gets the `SubagentStart` brief and the
   records of the files it reads.
 - **At the start of a subagent.** A subagent starts without the session's context. The
-  `SubagentStart` hook gives it the standing instruction and one sentence saying how many
+  `SubagentStart` hook gives it a short search instruction and one sentence saying how many
   decisions are anchored to code, in how many files, and how many are recorded mistakes. It
   carries no records: the subagent asks `get_task_context` for the files it works on.
   `SIDEGRAPH_SUBAGENT_BRIEF=off` stops it.

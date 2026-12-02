@@ -13,15 +13,23 @@ proposals and status lines. Without a usable domain cache, the hook can also sho
 decisions, known facts and graph communities, which cluster related code or document nodes.
 Browse named areas of the project in the Portal or with `list_domains` and `drill_down`.
 
-The standing instruction is:
+The session opens with this introduction.
 
-> Before you search or read files to answer a question about this project or to plan a change,
-> call retrieve_decisions(query="…") with a few words that name the topic — decisions, gotchas and
-> abandoned approaches are indexed here. For files or symbols you are about to change, call
-> get_task_context(files=[…]) with repo-relative paths, or
-> get_task_context(entities=[{"name": "…"}]) when you know a symbol's name and not its file; there
-> is no need to search for the path first. Before a non-trivial change, run the sidegraph
-> check-plan skill if it is available. If a tool is listed only by name, load it first.
+> Sidegraph is a plugin that keeps this project's decision graph: decisions, rejected
+> alternatives and gotchas, anchored to the code and shared by sessions and agents. Use it to
+> learn why things are the way they are before you change them, and to record what you learn.
+>
+> Read: Before you search or read files to answer a question about this project or to plan a
+> change, call retrieve_decisions(query="…") with a few words that name the topic. For files or
+> symbols you are about to change, call get_task_context(files=[…]) with repo-relative paths, or
+> get_task_context(entities=[{"name": "…"}]) when you know a symbol's name and not its file;
+> there is no need to search for the path first. Before a non-trivial change, run the sidegraph
+> check-plan skill if it is available.
+>
+> Record: call propose_decisions for a choice you made, an approach you abandoned or a trap you
+> found; call supersede_decision when a record became false.
+>
+> If a tool is listed only by name, load it first.
 
 `Sidegraph X.Y.Z` identifies the running package. A pending-ratification line means someone must review proposed records. A drift line asks for a content check. Read other diagnostic lines using [troubleshooting](troubleshooting.md). None of these lines means the whole store is loaded into the agent's context.
 

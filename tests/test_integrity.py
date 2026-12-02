@@ -322,17 +322,29 @@ def test_store_unreadable_names_the_cause_and_its_own_fix(tmp_path, error, fix_s
     assert problem.severity == "broken"
     assert problem.check == "store-unreadable"
     assert problem.notice is not None
-    assert problem.notice.startswith(f"Sidegraph cannot open its store at {store_dir}, so memory")
+    idle_marker = (
+        isinstance(error, StoreRequirementError)
+        and error.kind == "missing"
+        and error.lock is None
+        and not error.busy
+    )
+    if idle_marker:
+        assert problem.notice.startswith("Sidegraph cannot open its store, so memory")
+    else:
+        assert problem.notice.startswith(
+            f"Sidegraph cannot open its store at {store_dir}, so memory"
+        )
     first_line = " ".join((str(error).splitlines() or [""])[0].split())[:200]
     assert f"({type(error).__name__}: {first_line})" in problem.notice
     lock = getattr(error, "lock", None)
-    assert problem.notice.endswith(
-        fix_sentence.format(
-            dir=store_dir,
-            quoted_dir=_quoted_path(store_dir),
-            quoted_lock=_quoted_path(lock) if lock is not None else "",
-        )
+    fix = fix_sentence.format(
+        dir=store_dir,
+        quoted_dir=_quoted_path(store_dir),
+        quoted_lock=_quoted_path(lock) if lock is not None else "",
     )
+    if idle_marker:
+        fix += f" Store directory: {store_dir}"
+    assert problem.notice.endswith(fix)
     assert problem.line == f"{problem.notice} Sidegraph memory tools will fail until it is fixed."
     assert (problem.summary, problem.fix) == ("store cannot be opened", "sidegraph-verify")
 
@@ -444,6 +456,8 @@ def test_missing_marker_fix_is_not_clipped_with_a_long_absolute_path(tmp_path, c
         (integrity.STORE_UNREADABLE,),
     ).problems
     assert problem.notice is not None
+    if cause == "idle":
+        expected += f" Store directory: {store_dir}"
     assert problem.notice.endswith(expected)
 
 

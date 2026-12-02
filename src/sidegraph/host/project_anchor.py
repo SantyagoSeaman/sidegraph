@@ -17,6 +17,26 @@ from pathlib import Path
 from ..gitenv import run_git
 
 REPO_ROOT_FLAG = "--repo-root"
+HOST_FAMILIES = frozenset({"claude", "codex", "muse", "grok"})
+
+
+def host_family() -> str:
+    """Read the host family from the launch environment. Payload shapes overlap across hosts."""
+    value = os.environ.get("SIDEGRAPH_HOST", "").strip().lower()
+    return value if value in HOST_FAMILIES else "unknown"
+
+
+def claude_project_root(family: str | None = None) -> str | None:
+    """Return the raw Claude Code project directory if it is absolute and exists."""
+    if (host_family() if family is None else family) != "claude":
+        return None
+    value = os.environ.get("CLAUDE_PROJECT_DIR")
+    if value is None or not os.path.isabs(value):
+        return None
+    try:
+        return value if Path(value).is_dir() else None
+    except OSError:
+        return None
 
 
 def take_repo_root_flag(argv: list[str]) -> bool:
@@ -31,32 +51,23 @@ def take_repo_root_flag(argv: list[str]) -> bool:
     return present
 
 
-def anchor_to_project(*, honor_claude_project_dir: bool = True) -> None:
+def anchor_to_project() -> None:
     """Move the process to the project root.
 
-    ``CLAUDE_PROJECT_DIR`` wins when honored, set, non-blank and an existing directory (what the
-    old ``cd "${CLAUDE_PROJECT_DIR}"`` launcher did). Otherwise the git top-level of the cwd
-    applies (what the old Codex ``cd "$(git rev-parse --show-toplevel)"`` did), and outside a
-    repository nothing moves. Anchoring never raises: the entry runs wherever it is.
+    On Claude Code, an absolute ``CLAUDE_PROJECT_DIR`` naming an existing directory wins.
+    Otherwise the git top-level of the cwd applies, and outside a repository nothing moves.
+    Anchoring never raises: the entry runs wherever it is.
     """
-    project = os.environ.get("CLAUDE_PROJECT_DIR", "").strip() if honor_claude_project_dir else ""
     try:
-        target = Path(project) if project and Path(project).is_dir() else _git_top_level()
-        os.chdir(target)
+        os.chdir(claude_project_root() or _git_top_level())
     except Exception:  # noqa: BLE001 - anchoring must never stop the entry point
         return
 
 
 def _git_top_level() -> Path:
-    """The git top level of the cwd, else the resolved cwd: the answer of
-    ``claude_settings.repo_root_for_settings()`` without importing it.
+    """The git top level of the cwd, else the resolved cwd.
 
-    That module pulls in pydantic and the engine reader, about 75 ms on every hook run of a host
-    that sets no ``CLAUDE_PROJECT_DIR``. The same ``git rev-parse --show-toplevel`` through the
-    same standard-library launcher (``gitenv``) gives the same answer in a repository, a linked
-    worktree and a ``.git`` file; a failed git, an unusable git or no repository leaves the
-    process in its resolved cwd, as that function does. Like that function, it sets no timeout
-    on git.
+    Use the standard-library git launcher to keep the hook hot path lightweight.
     see design/superpowers/specs/2026-11-15-hook-launch-form-design.md (D3)
     """
     try:
@@ -65,12 +76,11 @@ def _git_top_level() -> Path:
             Path.cwd(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
         )
-        if done.returncode == 0 and done.stdout.strip():
-            return Path(done.stdout.strip()).resolve()
+        ending = "\r\n" if os.name == "nt" else "\n"
+        top = done.stdout.decode("utf-8", "surrogateescape").rstrip(ending)
+        if done.returncode == 0 and top:
+            return Path(top).resolve()
     except (ValueError, OSError):
         pass
     return Path.cwd().resolve()

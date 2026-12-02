@@ -294,6 +294,12 @@ def _open_error_fix(error: BaseException, store_dir: Path) -> str:
                 "Git did not answer in time. Open again once it finishes. If this repeats with "
                 f"no git command running, check the repository with `git -C {quoted} status`."
             )
+        # Quoting a long path can fill the serialized hook notice before the command ends.
+        if len(json.dumps(quoted)) > 4096:
+            return (
+                "From the store directory, restore it with `git checkout HEAD -- format`, "
+                "or open again once git finishes, then start a new session."
+            )
         return (
             f"Restore it with `git -C {quoted} checkout HEAD -- format`, or open again once git "
             "finishes, then start a new session."
@@ -324,11 +330,23 @@ def _detect_store_unreadable(inputs: Inputs) -> Problem | None:
     error = inputs.open_error
     if error is None:
         return None
-    notice = (
-        f"Sidegraph cannot open its store at {inputs.store_dir}, so memory is off for this "
-        f"session ({type(error).__name__}: {_first_line(error)}). "
-        f"{_open_error_fix(error, inputs.store_dir)}"
-    )
+    reason = f"({type(error).__name__}: {_first_line(error)})."
+    fix = _open_error_fix(error, inputs.store_dir)
+    if (
+        isinstance(error, StoreRequirementError)
+        and error.kind == "missing"
+        and error.lock is None
+        and not error.busy
+    ):
+        notice = (
+            f"Sidegraph cannot open its store, so memory is off for this session {reason} "
+            f"{fix} Store directory: {inputs.store_dir}"
+        )
+    else:
+        notice = (
+            f"Sidegraph cannot open its store at {inputs.store_dir}, so memory is off for this "
+            f"session {reason} {fix}"
+        )
     return Problem(
         check="store-unreadable",
         severity="broken",
@@ -805,54 +823,45 @@ def _detect_refresh_helper_outdated(inputs: Inputs) -> Problem | None:
     old_lock = githooks.helper_uses_directory_lock(info)
     if current and not old_lock:
         return None
+    findings: list[tuple[str, str]] = []
+    notices: list[str] = []
     if old_lock:
-        return Problem(
-            check="refresh-helper-outdated",
-            severity="advisory",
-            summary="graph refresh helper uses directory-based locking",
-            fix="sidegraph-init",
-            line=(
-                "Sidegraph: the graph refresh helper uses directory-based locking, which can "
-                "allow overlapping rebuilds with uutils mkdir. Ask the user to run "
-                "`sidegraph-init`, which refreshes the helper and keeps their recorded hook "
-                "choice; do not run it unasked."
-            ),
-            notice=(
-                "Sidegraph: the graph refresh helper uses directory-based locking, which can "
-                "allow overlapping rebuilds with uutils mkdir. Refresh it with `sidegraph-init`."
-            ),
-            findings=(
-                (
-                    str(info.helper),
-                    "the installed graph refresh helper uses directory-based "
-                    "locking; run `sidegraph-init` to refresh it",
-                ),
-            ),
+        detail = (
+            "The graph refresh helper uses a directory as a lock. With uutils mkdir, "
+            "two graph rebuilds can run at the same time. Run `sidegraph-init` to update "
+            "the helper."
         )
-    return Problem(
-        check="refresh-helper-outdated",
-        severity="advisory",
-        summary="graph refresh helper is out of date",
-        fix="sidegraph-init",
-        line=(
-            "Sidegraph: the graph refresh hook in this repository runs Graphify without "
-            "GRAPHIFY_NO_AUTO_REFRESH=1, so Graphify 0.9.87 and later can rewrite the agent "
-            "skills they installed on the first rebuild after an upgrade. Ask the user to run "
-            "`sidegraph-init`, which refreshes the helper and keeps their recorded hook choice; "
-            "do not run it unasked."
-        ),
-        notice=(
+        findings.append((str(info.helper), detail))
+        # Doctor reports the installed defect regardless of the current environment.
+        if inputs.store is not None and githooks.helper_mkdir_is_uutils(
+            info, timeout=deadline - time.monotonic()
+        ):
+            notices.append(f"Sidegraph: {detail}")
+    if not current:
+        notices.append(
             "Sidegraph: the graph refresh hook's helper is out of date: it runs Graphify without "
             "GRAPHIFY_NO_AUTO_REFRESH=1, so Graphify 0.9.87 and later can rewrite your agent "
             "skills after an upgrade. Refresh it with `sidegraph-init`."
-        ),
-        findings=(
+        )
+        findings.append(
             (
                 str(info.helper),
                 "the installed graph refresh helper runs Graphify without "
                 "GRAPHIFY_NO_AUTO_REFRESH=1; run `sidegraph-init` to refresh it",
-            ),
+            )
+        )
+    return Problem(
+        check="refresh-helper-outdated",
+        severity="advisory",
+        summary=(
+            "graph refresh helper uses directory-based locking"
+            if old_lock
+            else "graph refresh helper is out of date"
         ),
+        fix="sidegraph-init",
+        line=None,
+        notice="\n".join(notices) or None,
+        findings=tuple(findings),
     )
 
 
@@ -924,22 +933,28 @@ def _detect_refresh_hook_missing(inputs: Inputs) -> Problem | None:
         return None
     if githooks.status(info).wired:
         return None
+    if githooks.helper_in_use(info):
+        summary = "some graph refresh hooks are missing"
+        detail = (
+            "some graph refresh hooks are missing in this repository, and the existing hooks still "
+            "refresh the code graph. Restore the missing hooks with `sidegraph-init --hooks`, "
+            "or stop this reminder with `sidegraph-init --no-hooks`."
+        )
+    else:
+        summary = "no git hook keeps the code graph fresh"
+        detail = (
+            "no git hook keeps the code graph fresh in this repository, so it goes "
+            "stale as code changes. Install it with `sidegraph-init --hooks`, or stop this "
+            "reminder with `sidegraph-init --no-hooks`."
+        )
     return Problem(
         check="refresh-hook-missing",
         severity="advisory",
-        summary="no git hook keeps the code graph fresh",
+        summary=summary,
         fix="sidegraph-init --hooks",
-        line=(
-            "Sidegraph: no git hook keeps the code graph fresh in this repository, so it goes "
-            "stale as code changes. Ask the user whether to install one "
-            "(`sidegraph-init --hooks`) or to turn this reminder off "
-            "(`sidegraph-init --no-hooks`); do not install it unasked."
-        ),
-        notice=(
-            "Sidegraph: no git hook keeps the code graph fresh in this repository, so it goes "
-            "stale as code changes. Install it with `sidegraph-init --hooks`, or stop this "
-            "reminder with `sidegraph-init --no-hooks`."
-        ),
+        line=None,
+        notice=f"Sidegraph: {detail}",
+        findings=((str(info.hooks_dir), detail),),
     )
 
 
@@ -1547,7 +1562,7 @@ def _detect_deprecated_auto_accept(inputs: Inputs) -> Problem | None:
         severity="advisory",
         summary="SIDEGRAPH_AUTO_ACCEPT is deprecated",
         fix="SIDEGRAPH_RATIFY_POLICY=auto-all",
-        line=text,
+        line=None,
         notice=text,
         findings=(("SIDEGRAPH_AUTO_ACCEPT", text),),
     )
@@ -1654,7 +1669,7 @@ def _detect_store_not_migrated(inputs: Inputs) -> Problem | None:
         severity="degraded",
         summary="store not migrated to the packed layout",
         fix="sidegraph-migrate",
-        line=text,
+        line=None,
         notice=text,
         findings=((str(inputs.store_dir), text),),
     )
@@ -1759,7 +1774,7 @@ def _detect_maintenance_due(inputs: Inputs) -> Problem | None:
         severity="advisory",
         summary="store maintenance is due",
         fix="sidegraph-compact",
-        line=text,
+        line=None,
         notice=text,
         findings=((str(inputs.store_dir), text),),
     )
@@ -1781,7 +1796,7 @@ CHECKS: tuple[Check, ...] = (
         _detect_refresh_helper_outdated,
     ),
     Check("store-git-directory", frozenset({"session", "doctor"}), _detect_store_git_directory),
-    Check("refresh-hook-missing", frozenset({"session"}), _detect_refresh_hook_missing),
+    Check("refresh-hook-missing", frozenset({"session", "doctor"}), _detect_refresh_hook_missing),
     Check(
         "store-uncommitted", frozenset({"session", "doctor", "stats"}), _detect_store_uncommitted
     ),

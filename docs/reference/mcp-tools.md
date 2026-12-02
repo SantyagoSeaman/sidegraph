@@ -10,9 +10,11 @@ use — see [`configuration.md`](configuration.md#store-path-resolution)) and a 
 [`configuration.md`](configuration.md) for both. See
 [mind model](../concepts/mind-model.md) for what `Domain`/`drill_down`/the thin tools are for.
 `sidegraph-mcp --help` (or `-h`) prints a short usage text and exits without starting the server. `sidegraph-mcp --repo-root`
-anchors the server to the project before it reads any relative path: `CLAUDE_PROJECT_DIR` when
-it is set to an existing directory, else the git top-level of the cwd, else the cwd. The plugins pass it; a manual launch
-that sets absolute paths does not need it.
+anchors the server before it reads any relative path. On Claude Code (`SIDEGRAPH_HOST=claude`),
+`CLAUDE_PROJECT_DIR` wins if its exact value is an absolute path to an existing directory.
+Otherwise the server uses the git top-level when available and stays in the working directory
+outside a repository. The plugins
+pass the flag. A manual launch with absolute paths can omit it.
 When a write omits `session_id`, the server fills `provenance.session_id` from the calling host
 (else the one fresh stamp of the same host family, else null); see
 [session attribution](hooks.md#session-attribution). `python -m sidegraph.server` runs the same
@@ -1134,7 +1136,8 @@ under the given character budgets.
 
 Inside the mistakes and decisions sections the records of a symbol named in `entities` come
 first and take the budget first: the named symbol's mistakes, then its decisions, then the
-mistakes and the decisions of the other symbols of the named files. A call that names only
+mistakes and the decisions of the other symbols of the named files. A file's own graph node
+stays outside the symbol group even when explicitly named in `entities`. A call that names only
 files places first the records bound to a file itself and to none of the symbols the call
 reaches, mistakes before decisions, then the mistakes and the decisions of the file's symbols. See
 [retrieval: named symbols](retrieval-internals.md#named-symbols-what-you-named-comes-first).

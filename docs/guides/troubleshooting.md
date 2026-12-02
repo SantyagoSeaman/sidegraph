@@ -385,11 +385,12 @@ entity file is skipped, an anchor to the same name mints a second entity; once t
 
 ### refresh-helper-outdated
 
-A git hook runs an older graph refresh helper that uses directory-based locking, or starts
-Graphify without `GRAPHIFY_NO_AUTO_REFRESH=1`.
-The directory lock can admit overlapping rebuilds with uutils `mkdir`; the replacement uses
-exclusive PID files for both the runner lock and the stale-breaker gate.
-Graphify 0.9.87 and later refresh the agent skills they installed,
+A git hook runs an older graph refresh helper that uses a directory as a lock, or starts Graphify
+without `GRAPHIFY_NO_AUTO_REFRESH=1`. With uutils `mkdir`, a directory lock can let two graph
+rebuilds run at the same time. `sidegraph-doctor` reports the old lock on any system. SessionStart
+sends a notice for the person when the selected `mkdir` identifies itself as uutils.
+SessionStart also sends a notice for a missing environment variable. Graphify 0.9.87 and later
+refresh the agent skills they installed,
 such as `~/.claude/skills/graphify/`, on the first run after a Graphify upgrade unless that
 variable is set. One hook that runs the helper is enough for the check to fire, and a recorded "no"
 does not silence it. Run `sidegraph-init` with no flag: it rewrites the helper and keeps your
@@ -399,8 +400,9 @@ recorded hook choice. The helper lives in `.git/hooks`, so each clone needs this
 
 No git hook rebuilds the code graph when it goes stale, so it will fall behind as code changes.
 The helper `sidegraph-graph-refresh` is missing, or one of `post-commit`, `post-merge` and
-`post-checkout` does not call it (in the `core.hooksPath` directory when that is set). The
-model's line tells the agent to ask you and not to install anything unasked. Run
+`post-checkout` does not call it (in the `core.hooksPath` directory when that is set).
+SessionStart sends a notice, and doctor lists an advisory that leaves `--check`'s exit code
+alone. Run
 `sidegraph-init --hooks` to install the hook, or `sidegraph-init --no-hooks` to stop the
 reminder (it records `sidegraph.graphRefresh=false` in the repository's git config; a global
 `false` works too). What the hook does and where it goes:
@@ -486,7 +488,7 @@ an accepted record on an unmerged branch is as stranded as a proposed one.
 ### store-not-migrated
 
 The store keeps one file per record, the layout before 0.17, and holds at least one record. The
-store works as it is; the packed layout is the one 0.17 is built for. The notice names
+store works as it is. The SessionStart notice names
 `sidegraph-migrate`, to run on the default branch with `.sidegraph/` committed, or the
 `sidegraph:compact` skill, after the team checklist in the [0.17 migration guide](https://github.com/SantyagoSeaman/sidegraph/blob/main/docs/guides/migrating-to-0.17.md). An empty store
 has nothing to migrate and says nothing. Doctor lists one finding at the store path, and

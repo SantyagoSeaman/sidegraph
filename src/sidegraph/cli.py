@@ -2967,7 +2967,8 @@ def doctor_main(argv: list[str] | None = None) -> int:
     touched — same hard-usage
     treatment as ``sidegraph-import --limit``), 2 strict violations or, with ``--check``,
     advisory findings other than :data:`doctor.CHECK_EXEMPT_CODES` (``maintenance-due``,
-    ``deprecated-auto-accept``, ``superseded-no-live-successor``, ``domain-split``).
+    ``deprecated-auto-accept``, ``superseded-no-live-successor``, ``domain-split``,
+    ``refresh-hook-missing``).
     """
     parser = argparse.ArgumentParser(
         prog="sidegraph-doctor",
@@ -2992,8 +2993,8 @@ def doctor_main(argv: list[str] | None = None) -> int:
         "--check",
         action="store_true",
         help="advisory findings also exit 2, except the exempt findings (maintenance-due, "
-        "deprecated-auto-accept, superseded-no-live-successor, domain-split) (default: report "
-        "only; skipped checks never fail)",
+        "deprecated-auto-accept, superseded-no-live-successor, domain-split, refresh-hook-missing) "
+        "(default: report only; skipped checks never fail)",
     )
     parser.add_argument(
         "--stale-days",

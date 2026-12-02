@@ -7,6 +7,36 @@ interfaces, exactly, and what each one promises: [`docs/reference/stability.md`]
 
 ## [Unreleased]
 
+## [0.37.0] — 2026-12-02
+
+### Added
+
+- PreToolUse file gists include a clipped excerpt of the decision's rejected alternative.
+
+### Changed
+
+- SessionStart explains what Sidegraph remembers and when to retrieve, propose or supersede
+  records. Grok's session map uses the same introduction.
+- Refreshed the pinned dependency closure, including filelock 4.3.2, python-discovery 1.9.9,
+  uvicorn 0.55.0 and virtualenv 21.15.14. `pip-audit` reports no known vulnerabilities.
+
+### Fixed
+
+- Mixed `get_task_context` and `query_decisions` calls give named symbols first use of the
+  budget, including when the same call names a whole file through a stored alias.
+- PreToolUse skips malformed rejection text and checks Grok Build's serialized output size
+  before claiming file records.
+- SessionStart omits the project memory map when it has no entries. An older graph refresh
+  helper that uses a directory as a lock is reported by `sidegraph-doctor`. SessionStart
+  sends a notice to the person when the hook's `mkdir` identifies itself as uutils.
+- SessionStart sends graph refresh setup, deprecated auto-accept, store migration, and
+  routine maintenance notices to the person. Doctor reports those findings, including a
+  missing refresh hook as an advisory.
+- **Codex hooks and MCP server use the current checkout** when Codex inherits
+  `CLAUDE_PROJECT_DIR` from another project's Claude Code session.
+- The notice for a missing store format marker puts the reason and the repair command before
+  the store path, so a long path no longer clips them.
+
 ## [0.36.1] — 2026-11-28
 
 ### Fixed
@@ -3660,7 +3690,8 @@ First public release.
   not claim that task-aware delivery causes better engineering outcomes or beats a baseline;
   that would need a controlled campaign that has not been run.
 
-[Unreleased]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.36.1...HEAD
+[Unreleased]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.34.0...v0.35.0

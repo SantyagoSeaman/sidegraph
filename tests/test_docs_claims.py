@@ -940,30 +940,37 @@ def _flatten_quote(text: str) -> str:
 
 
 def test_every_doc_quote_of_the_session_start_instruction_equals_the_constant() -> None:
-    """The standing instruction is quoted in four pages. Each quote must be the constant
-    itself, word for word: a paraphrase that drifts is how the docs came to teach a call
-    (`get_task_context(seeds)`) the tool does not accept."""
-    from sidegraph.host.hooks import STANDING_SEARCH_INSTRUCTION
+    """Check the session introduction and the separate short brief in their quoted forms."""
+    from sidegraph.host.hooks import SESSION_START_INSTRUCTION
+    from sidegraph.host.subagent import SUBAGENT_SEARCH_INSTRUCTION
 
-    constant = _flatten_quote(STANDING_SEARCH_INSTRUCTION)
-    opener = _flatten_quote(STANDING_SEARCH_INSTRUCTION.split(",", 1)[0])
+    constant = _flatten_quote(SESSION_START_INSTRUCTION)
+    opener = _flatten_quote(SESSION_START_INSTRUCTION.split(":", 1)[0])
     quoting = {
         path.relative_to(_ROOT).as_posix(): _flatten_quote(path.read_text(encoding="utf-8"))
         for path in [*sorted((_ROOT / "docs").rglob("*.md")), _ROOT / "README.md"]
     }
-    quoting = {name: text for name, text in quoting.items() if opener in text}
-    assert set(quoting) >= {
+    session_quotes = {name for name, text in quoting.items() if opener in text}
+    assert session_quotes >= {
         "docs/concepts/retrieval.md",
         "docs/guides/retrieval-in-sessions.md",
         "docs/integrations/claude-code.md",
         "docs/reference/hooks.md",
-    }, f"parsed the quote from {sorted(quoting)}"
+        "docs/reference/host-wiring.md",
+        "docs/reference/retrieval-internals.md",
+    }, f"parsed the quote from {sorted(session_quotes)}"
     for name, text in quoting.items():
-        # A page can quote the line more than once (the SubagentStart brief opens with it):
-        # every quote counts, not the first that matches.
-        assert text.count(constant) == text.count(opener) > 0, (
+        assert text.count(constant) == text.count(opener), (
             f"{name} quotes the SessionStart instruction inexactly"
         )
+        # The two instructions share the same ordering clause. Once the full introduction
+        # is removed, every remaining quote beginning with that clause is the short brief.
+        subagent_text = text.replace(constant, "")
+        subagent_opener = _flatten_quote(SUBAGENT_SEARCH_INSTRUCTION.split(",", 1)[0])
+        subagent_constant = _flatten_quote(SUBAGENT_SEARCH_INSTRUCTION)
+        expected = int(name == "docs/reference/hooks.md")
+        assert subagent_text.count(subagent_constant) == subagent_text.count(subagent_opener)
+        assert subagent_text.count(subagent_constant) == expected, name
 
 
 def _task_context_render_headings() -> list[str]:
@@ -1714,15 +1721,19 @@ def test_releasing_keeps_the_live_checks_the_candidate_section_held():
     """Step 11 carries the two routes the ``--python 3.13`` smoke does not cover; the rest of the
     old live checks are an optional section run on the released version after the promote."""
     text = _RELEASING.read_text(encoding="utf-8")
-    step = " ".join(text.split("\n11. ", 1)[1].split("\n\n", 1)[0].split())
+    step = " ".join(text.split("\n11. ", 1)[1].split("\n\nOnly after", 1)[0].split())
     assert "sidegraph-doctor --help" in step
     assert "pip install sidegraph==X.Y.Z" in step
-    assert "newest Python" in step
-    # The route's own sentences: the tag-mode sentence earlier in the step also says "blocks
-    # the promote", and a ``--python`` flag on this route would remove what it restores.
-    assert "with the pin (`sidegraph==X.Y.Z`) but no `--python` flag" in step
+    assert "newest installed CPython" in step
+    assert "uv python list --only-installed" in step
+    assert 'uv python find --system --no-project --no-python-downloads "$newest"' in step
+    assert 'uvx --from "sidegraph==$release" --python "$newest_python"' in step
+    assert "--refresh-package sidegraph" in step
+    assert "sys.version" in step and "sys.executable" in step
+    assert "set -e -o pipefail" in step
+    assert '2>&1 | tee "$smoke_log"' in step
     assert "Both must succeed" in step
-    assert "a failure blocks the promote, and the fix ships as X.Y.(Z+1)" in step
+    assert "A failure blocks the promote, and the fix ships as X.Y.(Z+1)" in step
     heading = "### Fresh-install checks when requested"
     assert heading in text, "releasing.md lost the fresh-install checks section"
     assert text.index(heading) < text.index("### Desktop smoke when requested")

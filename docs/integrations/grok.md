@@ -89,8 +89,8 @@ run explicitly, or ask for them in the prompt. Checked with Grok Build 1.0.70.
 
 ## Session map on Grok (a workaround)
 
-On Claude Code the `SessionStart` hook shows the agent the project's session map before it
-starts: the domains, the recorded mistakes, the version. Grok Build (checked on 1.0.70) runs the
+On Claude Code the `SessionStart` hook shows the agent how to use memory, the running version,
+and the project memory map when it has entries. Grok Build (checked on 1.0.70) runs the
 same hook but does not pass its output to the model. A hook's `additionalContext` is dropped and
 its `systemMessage` appears only in Grok's own interface. The `SubagentStart` brief is dropped
 the same way.
@@ -104,7 +104,7 @@ they saw before.
 This is a stopgap for a gap in Grok, not how Sidegraph is meant to deliver the map, and it is
 narrower than the hook:
 
-- It carries the standing instruction and the version line. A usable domain cache selects the
+- It carries the SessionStart introduction and the version line. A usable domain cache selects the
   map with global mistakes and proposals read from the store as they are now,
   so a retired or superseded one is not shown. When a `git pull` has changed the record files
   since this clone's index was last built, the server cannot trust the index's rows before its
@@ -112,7 +112,7 @@ narrower than the hook:
   mistakes or proposals; a later session gets them once a tool call has refreshed the index. It
   has none of the status lines SessionStart adds: no integrity notices, no pending-ratification
   line, no drift line, no stale-graph warning.
-- Without a usable domain cache, it carries the standing instruction and the version line.
+- When the cache is unavailable or the map is empty, it carries the introduction and version line.
   Building the hook's community fallback needs the graph, which is too slow for Grok's startup.
 - No store yet means no map: the server does not create `.sidegraph/` to send one. The
   `SessionStart` hook still runs and tells Grok's interface to run `sidegraph-init`.

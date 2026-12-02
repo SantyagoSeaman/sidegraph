@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .config import main_checkout_root
+from .config import DEFAULT_STORE_DIR, main_checkout_root
 from .gitenv import run_git
 
 HOOKS: tuple[str, ...] = ("post-commit", "post-merge", "post-checkout")
@@ -696,8 +696,9 @@ def helper_is_current(info: RepoInfo) -> bool | None:
 
 
 def helper_in_use(info: RepoInfo) -> bool:
-    """Whether git would run the helper: it exists and at least one of the three hooks in
-    ``hooks_dir`` calls it (``_runs_helper``), so a partly wired repository counts. Read-only.
+    """Whether the helper exists and a hook in ``hooks_dir`` calls it (``_runs_helper``).
+
+    A partly wired repository counts. A hook can invoke a non-executable helper through sh.
     # see design/superpowers/specs/2026-10-14-graphify-upgrade-design.md (D7)"""
     return info.helper.is_file() and any(_runs_helper(info.hooks_dir / hook) for hook in HOOKS)
 
@@ -725,3 +726,49 @@ def helper_uses_directory_lock(info: RepoInfo) -> bool:
     except ValueError:
         return False
     return any(_DIRECTORY_LOCK.match(line) for line in installed.splitlines())
+
+
+# The probe never takes longer than this, whatever budget the caller has left.
+MKDIR_PROBE_CAP_SECONDS = 0.25
+
+
+def helper_mkdir_is_uutils(info: RepoInfo, *, timeout: float) -> bool:
+    """Check the legacy helper's ``mkdir`` with one deadline and a 64-byte stdout limit."""
+    if timeout <= 0:
+        return False
+    deadline = time.monotonic() + min(timeout, MKDIR_PROBE_CAP_SECONDS)
+    banner = b"mkdir (uutils coreutils) "
+    try:
+        top = info.top if info.is_main else main_checkout_root(info.top / DEFAULT_STORE_DIR)
+        if top is None or deadline - time.monotonic() < 0.005:
+            return False
+        with subprocess.Popen(
+            ["mkdir", "--version"],
+            cwd=top,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        ) as child:
+            try:
+                output = child.stdout
+                assert output is not None
+                os.set_blocking(output.fileno(), False)
+                prefix = bytearray()
+                while len(prefix) < 64:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return False
+                    chunk = output.read(64 - len(prefix))
+                    if chunk is None:  # a non-blocking raw pipe has no data yet
+                        time.sleep(min(remaining, 0.005))
+                    elif not chunk:
+                        wait = max(0.0, deadline - time.monotonic())
+                        return child.wait(timeout=wait) == 0 and prefix.startswith(banner)
+                    else:
+                        prefix.extend(chunk)
+                return child.poll() == 0 and prefix.startswith(banner)
+            finally:
+                if child.poll() is None:
+                    child.kill()  # Popen's context manager closes the pipe and reaps the child.
+    except (OSError, subprocess.TimeoutExpired):
+        return False

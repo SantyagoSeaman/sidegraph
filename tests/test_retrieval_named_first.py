@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
+from sidegraph import server
 from sidegraph.engine.reader import GraphifyReader
 from sidegraph.retrieval import (
     RetrievalBudget,
@@ -181,6 +182,60 @@ def test_named_symbol_adr_takes_the_budget_before_another_symbols_mistake(tmp_pa
     assert roomy.shown_ids == [adr.id, mistake.id]
     assert any("bar-gotcha" in line for line in roomy.mistakes)
     assert any("foo-adr" in line for line in roomy.decisions)
+
+
+def test_explicit_file_node_does_not_outrank_a_named_symbol(tmp_path):
+    store, reader, entities = _world(tmp_path)
+    whole = _record(store, [entities["file"]], "file-adr", DecisionKind.ADR)
+    both = [entities["file"], entities["foo"]]
+    named = _record(store, both, "edit-adr", DecisionKind.ADR, age_days=1)
+    budget = _room_for(named)
+    file_ref = {"name": "mod.py", "file_path": FILE}
+    symbol_ref = {"name": "foo", "file_path": FILE}
+
+    mixed = server._get_task_context_impl(
+        store, reader, [FILE], [file_ref, symbol_ref], 0, budget.memory_chars
+    )
+    assert mixed.count(named.id) == 1
+    assert whole.id not in mixed
+
+    path_only = server._get_task_context_impl(store, reader, [FILE], None, 0, budget.memory_chars)
+    symbol_only = server._get_task_context_impl(
+        store, reader, None, [symbol_ref], 0, budget.memory_chars
+    )
+    assert whole.id in path_only and named.id not in path_only
+    assert named.id in symbol_only and whole.id not in symbol_only
+    mcp_query = server._query_decisions_impl(
+        store, reader, [FILE], [file_ref, symbol_ref], budget.memory_chars
+    )
+    assert mcp_query.count(named.id) == 1 and whole.id not in mcp_query
+    seeds = [*FILES_ONLY, Seed(**file_ref), Seed(**symbol_ref)]
+    query = query_decisions(seeds, store, reader, budget.memory_chars)
+    assert query.count(named.id) == 1 and whole.id not in query
+
+
+@pytest.mark.parametrize("producer", [server._get_task_context_impl, server._query_decisions_impl])
+def test_file_node_named_through_a_stored_alias_does_not_outrank_a_symbol(tmp_path, producer):
+    store, reader, entities = _world(tmp_path)
+    alias = store.upsert_entity(
+        Entity(
+            canonical_name="LegacyModule",
+            descriptor=Descriptor(name="LegacyModule", file_path=FILE),
+            last_seen_node_id="file",
+        )
+    )
+    whole = _record(store, [alias], "file-adr", DecisionKind.ADR)
+    named = _record(store, [alias, entities["foo"]], "edit-adr", DecisionKind.ADR, age_days=1)
+    file_ref = {"name": "LegacyModule", "file_path": FILE}
+    symbol_ref = {"name": "foo", "file_path": FILE}
+    budget = _room_for(named).memory_chars
+    kwargs = (
+        {"structure_budget": 0, "memory_budget": budget}
+        if producer is server._get_task_context_impl
+        else {"budget_chars": budget}
+    )
+    mixed = producer(store, reader, None, [file_ref, symbol_ref], **kwargs)
+    assert mixed.count(named.id) == 1 and whole.id not in mixed
 
 
 def test_record_bound_to_the_named_symbol_and_another_symbol_is_a_named_record(tmp_path):

@@ -17,7 +17,7 @@ from sidegraph.cli import doctor_main
 from sidegraph.integrity import Inputs, run
 from sidegraph.schema import DecisionStatus
 from sidegraph.store import Store
-from tests.test_host_integrity import context, start
+from tests.test_host_integrity import assert_human_notice
 
 CHECK = "deprecated-auto-accept"
 
@@ -37,11 +37,11 @@ def store_dir(tmp_path: Path) -> Path:
 def test_warns_while_auto_accept_is_on(store_dir, monkeypatch, surface):
     monkeypatch.setenv("SIDEGRAPH_AUTO_ACCEPT", "on")
     problem = problems(store_dir, surface)[CHECK]
-    assert problem.line is not None
-    assert "SIDEGRAPH_RATIFY_POLICY=auto-all" in problem.line
-    assert "live anchor" in problem.line
-    assert problem.notice == problem.line
-    assert problem.findings and problem.findings[0][1] == problem.line
+    assert problem.line is None
+    assert problem.notice is not None
+    assert "SIDEGRAPH_RATIFY_POLICY=auto-all" in problem.notice
+    assert "live anchor" in problem.notice
+    assert problem.findings and problem.findings[0][1] == problem.notice
 
 
 @pytest.mark.parametrize("value", [None, "off", "0", "1", "true"])
@@ -51,10 +51,17 @@ def test_silent_unless_exactly_on(store_dir, monkeypatch, value):
     assert CHECK not in problems(store_dir)
 
 
-def test_session_start_and_doctor_report_it(store_dir, monkeypatch, capsys):
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_deprecation_is_user_only_and_doctor_reports_it(store_dir, monkeypatch, capsys, host):
     monkeypatch.setenv("SIDEGRAPH_AUTO_ACCEPT", "on")
-    out = start(monkeypatch, capsys, store_dir)
-    assert "SIDEGRAPH_RATIFY_POLICY=auto-all" in context(out)
+    assert_human_notice(
+        monkeypatch,
+        capsys,
+        store_dir,
+        graph=None,
+        host=host,
+        marker="SIDEGRAPH_RATIFY_POLICY=auto-all",
+    )
     doctor_main(["--db", str(store_dir), "--json"])
     codes = [f["code"] for f in json.loads(capsys.readouterr().out)["findings"]]
     assert CHECK in codes

@@ -19,14 +19,18 @@ from ..diagnostics import HookDiagnostics
 from ..hooks import (
     _SESSION_START_DEDUPE_SECONDS,
     HOOK_CONTEXT_MAX_CHARS,
-    _host_family,
     _read_payload,
     _session_identity,
     _session_line,
     _touch_root,
     refuse_arguments,
 )
-from ..project_anchor import anchor_to_project, take_repo_root_flag
+from ..project_anchor import (
+    anchor_to_project,
+    claude_project_root,
+    host_family,
+    take_repo_root_flag,
+)
 from . import context
 from .blocks import BLOCKS, Block
 from .context import BriefingContext
@@ -143,7 +147,7 @@ def main() -> None:
     if sys.argv[1:]:
         refuse_arguments("sidegraph-session-briefing", "Prints the SessionStart briefing.")
     enabled = enabled_blocks()
-    host = _host_family()
+    host = host_family()
     if not enabled or host not in {"claude", "codex"}:
         print("{}")
         return
@@ -155,7 +159,7 @@ def main() -> None:
     stage = "payload"
     try:
         if rooted:
-            anchor_to_project(honor_claude_project_dir=host == "claude")
+            anchor_to_project()
         payload = _read_payload()
         session_id, _ = _session_identity(payload)
         if session_id is None:
@@ -163,7 +167,7 @@ def main() -> None:
 
         stage = "store"
         location = resolve_store_location(
-            root=os.environ.get("CLAUDE_PROJECT_DIR") if host == "claude" else None,
+            root=claude_project_root(host),
             warn_on_create=False,
             search_ancestors=True,
         )

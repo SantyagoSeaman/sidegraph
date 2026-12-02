@@ -75,6 +75,39 @@ def context(out: dict) -> str:
     return out["hookSpecificOutput"]["additionalContext"]
 
 
+def test_long_tracked_marker_notice_retains_the_reason_and_repair(tmp_path, monkeypatch, capsys):
+    from sidegraph import checkout_window, config
+
+    store_dir = tmp_path.joinpath(*("é" * 55 for _ in range(31)), ".sidegraph")
+    assert len(str(store_dir).encode("utf-8")) >= 3433
+    monkeypatch.setattr(config, "_present_by_lstat", lambda _path: True)
+    monkeypatch.setattr(checkout_window, "_marker_size", lambda _marker: None)
+
+    def open_store(path, **kwargs):
+        checkout_window.await_marker(
+            Path(path), view=lambda _store: checkout_window.GitView(True, tmp_path / "index.lock")
+        )
+        pytest.fail("the tracked marker should prevent the store from opening")
+
+    monkeypatch.setattr("sidegraph.store.Store", open_store)
+    out = start(monkeypatch, capsys, store_dir)
+    for notice in (out["systemMessage"], context(out)):
+        assert "HEAD records it and no git command is writing it" in notice
+        assert "checkout HEAD -- format" in notice
+        assert "from the store directory" in notice.lower()
+
+
+def assert_human_notice(
+    monkeypatch, capsys, store_dir: Path, *, graph: Path | None, host: str, marker: str
+) -> None:
+    """Check that a Claude Code or Codex warning goes to the person."""
+    monkeypatch.setenv("SIDEGRAPH_HOST", host)
+    event_key = "hook_event_name" if host == "codex" else "hookEventName"
+    out = start(monkeypatch, capsys, store_dir, graph=graph, payload={event_key: "SessionStart"})
+    assert marker in out["systemMessage"]
+    assert marker not in context(out)
+
+
 def _proposal(store: Store, age_days: float, title: str = "p") -> Decision:
     return store.add_decision(
         Decision(

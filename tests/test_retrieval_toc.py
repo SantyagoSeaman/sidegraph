@@ -21,7 +21,6 @@ from sidegraph.schema import (
     Scope,
 )
 from sidegraph.store import Store
-from sidegraph.store_layout import MEMORY_GUARD_LINE
 
 
 def _domain(store: Store, slug: str, **overrides) -> Domain:
@@ -338,7 +337,7 @@ def test_build_toc_global_mistakes(tmp_path):
 # -- render_toc ---------------------------------------------------------------------
 
 
-def test_render_toc_with_domains_and_no_global_sections_has_only_the_header():
+def test_render_toc_with_domains_and_no_global_sections_is_empty():
     cache = {
         "domains": [
             {
@@ -354,7 +353,7 @@ def test_render_toc_with_domains_and_no_global_sections_has_only_the_header():
         "global_mistakes": [],
         "unratified": [],
     }
-    assert render_toc(cache) == MEMORY_GUARD_LINE + "\n# Sidegraph — project memory\n"
+    assert render_toc(cache) == ""
 
 
 def test_render_toc_renders_global_mistakes_and_ignores_a_cached_initiatives_key():
@@ -371,7 +370,5 @@ def test_render_toc_renders_global_mistakes_and_ignores_a_cached_initiatives_key
     assert "watch for stale cache" in text
 
 
-def test_render_toc_empty_cache_still_has_header():
-    text = render_toc({"domains": [], "global_mistakes": []})
-    assert "# Sidegraph — project memory" in text
-    assert "## Domains" not in text
+def test_render_toc_empty_cache_is_empty():
+    assert render_toc({"domains": [], "global_mistakes": []}) == ""

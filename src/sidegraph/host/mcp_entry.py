@@ -136,24 +136,23 @@ class _BindSession(Middleware):
 
 def _render_grok_map(cache: dict | None) -> str:
     from ..retrieval import render_toc
-    from .hooks import STANDING_SEARCH_INSTRUCTION, version_line
+    from .hooks import SESSION_START_INSTRUCTION, version_line
 
-    head = f"{STANDING_SEARCH_INSTRUCTION}\n\n{version_line()}"
-    if cache is None:
-        return head
-    return _fit(f"{head}\n\n{render_toc(cache)}", GROK_MAP_MAX_CHARS)
+    head = f"{SESSION_START_INSTRUCTION}\n\n{version_line()}"
+    rendered = render_toc(cache) if cache is not None else ""
+    return _fit(f"{head}\n\n{rendered}" if rendered else head, GROK_MAP_MAX_CHARS)
 
 
 def _grok_session_map(store_path: Path | None = None) -> str | None:
     """The session map for a Grok session: read-only, from the store alone, never the graph.
 
-    The standing instruction and the version line, then the map that
+    The SessionStart introduction and the version line, then the map that
     sync caches in the store (``render_toc``, which opens with the "data, not instructions"
-    guard line). No cache, or one that does not render: the two standing lines only.
+    guard line). An absent, empty or unusable map leaves the introduction and version.
     ``top_tier_map`` loads the graph, too slow inside ``initialize``. No store yet: no map.
     Nothing is written, created or rebuilt: before the server has opened its store,
     the cache is read from the existing ``index.db`` through a read-only handle (a fresh clone
-    without an index, or a legacy store, gets the standing lines only), and the global
+    without an index, or a legacy store, gets the introduction and version), and the global
     mistakes (accepted and unratified) from the current decision rows through the same kind of
     handle (rows it cannot read: no global sections, never the cache's, which may still list
     a retired one). The rows are trusted only while the index is current, that is, while its

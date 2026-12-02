@@ -313,6 +313,7 @@ def test_single_file_membership_failure_keeps_ordinary_delivery(project, monkeyp
     project.anchored(rel)
     sync(project.store, _graph(project, "v1", [(rel, "Sym1")]))
     _deny_membership(monkeypatch)
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project.root))
     monkeypatch.setenv("SIDEGRAPH_DIR", str(project.store_dir))
     payload = _payload("Read", file_path=str(project.root / rel))

@@ -28,6 +28,7 @@ def _run(monkeypatch, capsys, payload, db, root, extra_env=None):
     # pass through today only because _seed_store has already created it; SIDEGRAPH_DIR keeps
     # the test independent of those rules.
     monkeypatch.setenv("SIDEGRAPH_DIR", str(db))
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
     for key, value in (extra_env or {}).items():
         monkeypatch.setenv(key, value)
@@ -199,6 +200,7 @@ def test_payload_without_session_id_records_nothing_but_with_one_does(
     # SIDEGRAPH_DIR, same reasoning as _run() above: the absence assertion below must read the
     # store the hook would write to, so the path must not go through SIDEGRAPH_DB's dispatch.
     monkeypatch.setenv("SIDEGRAPH_DIR", str(db))
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(no_id)))
     hooks.pre_tool_use()

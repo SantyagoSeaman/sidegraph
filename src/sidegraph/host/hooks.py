@@ -59,7 +59,8 @@ from ..store_layout import (
 )
 from . import hook_log
 from .diagnostics import HookDiagnostics
-from .project_anchor import anchor_to_project, take_repo_root_flag
+from .project_anchor import anchor_to_project, claude_project_root, take_repo_root_flag
+from .project_anchor import host_family as _host_family
 from .session_identity import MCP_CALLER_KEY_PREFIX, SENT_SET_TOOLS, caller_row
 
 if TYPE_CHECKING:
@@ -80,38 +81,24 @@ CAPTURE_NUDGE = (
     "finish — silence is fine."
 )
 
-# Standing SessionStart instruction (owner-approved design, 2026-07-08): tells the agent,
-# up front and unconditionally, to ask the decision memory before it searches or reads files
-# to answer a question or to plan a change. It orders memory before the search only for
-# those two cases, not before every grep: with no ordering cue ("before you plan a change or
-# answer a question") agents searched and read first and asked memory second, and with
-# "before any grep" the call it named (`get_task_context(files=[…])`) needs paths an
-# agent does not have yet for a question. So `retrieve_decisions(query=…)` is the read tool
-# for a question or a plan, and `get_task_context` for the files or symbols about to
-# change (the PreToolUse delivery in `pre_tool_use` below covers a Read, an Edit or a Bash
-# read command on a file, once per file per agent). The word is "files", not "code": a
-# question that named a document had the agent Glob first. Prepended at the hook-assembly
-# level (here, in `session_start`) rather than inside `retrieval.render_toc`/`top_tier_map`
-# themselves, so both renderers stay pure content-formatters and this line is written/tested
-# in exactly one place regardless of which of the two produced the rest of the text.
-# The calls it names must be ones the tools accept: `get_task_context` takes `files` and
-# `entities` and forbids extra properties, so an earlier wording (`seeds`) produced calls
-# that failed validation. The name-only `entities` call stays because a task often names a
-# symbol and no file: asked for repo-relative paths only, an agent ran one file-locating
-# search to get the path and asked memory second, although a name alone already reaches
-# the symbol's records. The check-plan clause is conditional because the manual installs
-# (the Codex hooks recipe, the uvx route) emit this line with no skill installed; the last
-# sentence is for a host that lists a tool by name only until it is loaded.
-# see design/superpowers/specs/2026-10-01-session-start-text-design.md (D1)
-STANDING_SEARCH_INSTRUCTION = (
-    "Before you search or read files to answer a question about this project or to plan a "
-    'change, call retrieve_decisions(query="…") with a few words that name the topic — '
-    "decisions, gotchas and abandoned approaches are indexed here. For files or symbols you "
-    "are about to change, call get_task_context(files=[…]) with repo-relative paths, or "
-    'get_task_context(entities=[{"name": "…"}]) when you know a symbol\'s name and not its '
-    "file; there is no need to search for the path first. Before a non-trivial change, run "
-    "the sidegraph check-plan skill if it is available. If a tool is listed only by name, "
-    "load it first."
+# Assemble this copy in SessionStart and the Grok equivalent, outside the map renderers.
+# The ordering clause asks for memory before a search to answer a question or plan a
+# change, including a search that names no file. A symbol name works without its path.
+# Manual installations can lack the check-plan skill and hosts can defer tool loading.
+SESSION_START_INSTRUCTION = (
+    "Sidegraph is a plugin that keeps this project's decision graph: decisions, rejected "
+    "alternatives and gotchas, anchored to the code and shared by sessions and agents. "
+    "Use it to learn why things are the way they are before you change them, and to record "
+    "what you learn.\n"
+    "Read: Before you search or read files to answer a question about this project or to "
+    'plan a change, call retrieve_decisions(query="…") with a few words that name the topic. '
+    "For files or symbols you are about to change, call get_task_context(files=[…]) with "
+    'repo-relative paths, or get_task_context(entities=[{"name": "…"}]) when you know a '
+    "symbol's name and not its file; there is no need to search for the path first. "
+    "Before a non-trivial change, run the sidegraph check-plan skill if it is available.\n"
+    "Record: call propose_decisions for a choice you made, an approach you abandoned or a "
+    "trap you found; call supersede_decision when a record became false.\n"
+    "If a tool is listed only by name, load it first."
 )
 
 
@@ -139,6 +126,8 @@ def version_line() -> str:
 # non-ASCII ones the byte cap. Both are measured on what is printed, never estimated.
 HOOK_CONTEXT_MAX_CHARS = 9500
 SESSION_START_OUTPUT_BUDGET = 14 * 1024
+# Older Grok Build runners truncate stdout before parsing the hook JSON at 64 KiB.
+_GROK_PRETOOL_OUTPUT_MAX_BYTES = 64 * 1024
 
 # The map sections an over-budget SessionStart trims, lowest priority first: the section's
 # heading, the noun for its entries, and the call that lists them all (None: no tool lists that
@@ -201,6 +190,11 @@ def _session_line(system: str | None, context: str | None) -> str:
     return json.dumps(output)
 
 
+def _session_output_bytes(line: str) -> int:
+    """Size the serialized line with room for a CRLF terminator on translated stdout."""
+    return len(line.encode("utf-8")) + 2
+
+
 def _cut(value: str, fits_with: Callable[[str], bool]) -> str:
     """The longest prefix of ``value``, ended by ``…``, that ``fits_with`` accepts. The cut is on
     the string, before any escaping, so it never falls inside a character."""
@@ -231,7 +225,7 @@ def _bounded_output(
         return (
             len(system or "") <= max_chars
             and len(context or "") <= max_chars
-            and len(_session_line(system, context).encode("utf-8")) + 1 <= budget
+            and _session_output_bytes(_session_line(system, context)) <= budget
         )
 
     if fits(system, context):
@@ -240,7 +234,7 @@ def _bounded_output(
         half = budget // 2
         system = _cut(
             system,
-            lambda m: len(m) <= max_chars and len(_session_line(m, "").encode("utf-8")) + 1 <= half,
+            lambda m: len(m) <= max_chars and _session_output_bytes(_session_line(m, "")) <= half,
         )
     if context is not None:
         context = _cut(context, lambda t: fits(system, t))
@@ -277,7 +271,8 @@ def _fit_session_output(
     from ..retrieval import MapSection, one_line, render_sections
 
     def compose(kept: Sequence[MapSection] | None, lines: Sequence[str], note: str) -> str:
-        text = head.rstrip("\n") if kept is None else head + render_sections(kept)
+        rendered = render_sections(kept) if kept is not None else ""
+        text = head + rendered if rendered else head.rstrip("\n")
         text += "".join(f"\n\n{line}" for line in lines)
         return f"{text}\n\n{note}" if note else text
 
@@ -288,7 +283,7 @@ def _fit_session_output(
         return (
             len(text) <= max_chars
             and len(system) <= max_chars
-            and len(printed.encode("utf-8")) + 1 <= budget
+            and _session_output_bytes(printed) <= budget
         )
 
     system = _clip("\n".join(notices), max_chars)
@@ -336,7 +331,7 @@ def _fit_session_output(
         return text, serialize(text, system)
 
     left = [len(section.entries) for section in sections]
-    byte_room = budget - _OMISSION_RESERVE - (len(printed.encode("utf-8")) + 1)
+    byte_room = budget - _OMISSION_RESERVE - _session_output_bytes(printed)
     char_room = max_chars - _OMISSION_RESERVE - len(text)
     dropped: set[tuple[int, int]] = set()
     for s, e in order:
@@ -399,16 +394,6 @@ _SESSION_START_DEDUPE_SECONDS = 60
 
 # The longest reader TTL (capture's 24 h provenance window) plus a one-hour margin.
 _SESSION_STAMP_RETENTION_HOURS = 25
-_HOST_FAMILIES = frozenset({"claude", "codex", "muse", "grok"})
-
-
-def _host_family() -> str:
-    """The host family this hook belongs to, from ``SIDEGRAPH_HOST`` (set in each manifest's
-    hook command), else ``unknown``. Not inferred from the payload: Grok runs the Claude plugin
-    hooks and sends the same keys, but its ``tool_name`` values are its own (see
-    :func:`_claude_shaped`), so the shape does not say which host sent it."""
-    value = os.environ.get("SIDEGRAPH_HOST", "").strip().lower()
-    return value if value in _HOST_FAMILIES else "unknown"
 
 
 def _session_identity(payload: dict) -> tuple[str | None, str | None]:
@@ -721,8 +706,8 @@ _PATH_SKEW_FIX_OTHER = "Upgrade it, or remove it if you only use the plugin."
 
 # `plugin-off-in-subdirectories`: case (a) names the file to move the enabling out of, case (b)
 # the first nested directory that leaves the plugin off. The fix changes the person's settings, so
-# the model line ends by telling the model to say so and not to edit them (as `refresh-hook-missing`
-# does). The human's notice is sent only with (b): a nested `enabledPlugins` is evidence that
+# the model line tells the model to tell the person and leave their settings to them.
+# The human's notice is sent only with (b): a nested `enabledPlugins` is evidence that
 # someone launches there, whereas (a) alone is what every collaborator of a project-scoped install
 # has, and the fix is per person.
 _PLUGIN_OFF_TELL_THE_USER = "Tell the user, and do not change their settings unasked."
@@ -1674,7 +1659,7 @@ def _render_session_start(
     """Fit the opening instructions, running version, map, and due notices.
     See design/superpowers/specs/2026-10-03-host-wiring-checks-design.md (D1).
     """
-    head = f"{STANDING_SEARCH_INSTRUCTION}\n\n{version_line()}\n\n"
+    head = f"{SESSION_START_INSTRUCTION}\n\n{version_line()}\n\n"
     return _fit_session_output(head, sections, status, notices)
 
 
@@ -1686,9 +1671,10 @@ def session_start() -> None:
 
     Reads $SIDEGRAPH_DIR (or legacy $SIDEGRAPH_DB) / $SIDEGRAPH_GRAPH (same env, same
     resolution, as the server and CLI — see ``config.resolve_store_location``). A relative
-    store that does not exist under $CLAUDE_PROJECT_DIR is looked up in the ancestors, inside
-    the repository, so a session started in a subdirectory uses the repository's store; the
-    graph is the one that store's project holds (``config.default_graph_path``). Must never
+    store that does not exist under the hook root (Claude Code's $CLAUDE_PROJECT_DIR, else
+    the cwd) is looked up in the ancestors inside the repository, so a session started in a
+    subdirectory uses the repository's store. The graph is the one that store's project holds
+    (``config.default_graph_path``). Must never
     crash the session — any failure prints ``{}`` and exits 0, except a store that cannot be
     opened (not a lock another process holds): that prints a ``systemMessage`` naming the cause
     and the fix.
@@ -1739,7 +1725,7 @@ def session_start() -> None:
         payload = _read_payload()
         stage = "store"
         location = resolve_store_location(
-            root=os.environ.get("CLAUDE_PROJECT_DIR"),
+            root=claude_project_root(),
             search_ancestors=True,
             warn_on_create=False,
         )
@@ -2130,7 +2116,7 @@ def stop() -> None:
         stage = "store"
         store_path = Path(
             resolve_store_location(
-                root=os.environ.get("CLAUDE_PROJECT_DIR"),
+                root=claude_project_root(),
                 warn_on_create=False,
                 search_ancestors=True,
             ).path
@@ -2302,6 +2288,7 @@ _WITHHELD_FACTS = "Withheld: {count} fact(s) too long to show here; see list_fac
 # clipped at a word boundary. Two records, or three when the first two are both mistakes.
 _RECORD_TITLE_CHARS = 90
 _RECORD_CHOICE_CHARS = 120
+_RECORD_REJECTED_CHARS = 120
 _RECORDS_SHOWN = 2
 _RECORDS_SHOWN_WHEN_TWO_MISTAKES = 3
 
@@ -2423,10 +2410,10 @@ def _touch_root(location: StoreLocation) -> str:
     anchored to, after the ancestor lookup. A launch in ``R/sub`` that finds ``R/.sidegraph``
     roots at ``R``, so a touch reads ``sub/a.py`` and joins the repo-relative anchors; a nested
     ``.config/sidegraph`` at ``R`` still roots at ``R``, not at the store's parent. An absolute
-    store has no base: ``$CLAUDE_PROJECT_DIR``, else the cwd.
+    store has no base: Claude Code's ``$CLAUDE_PROJECT_DIR``, else the cwd.
     see design/superpowers/specs/2026-10-01-subdirectory-launch-design.md (D2)
     """
-    return location.base or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    return location.base or claude_project_root() or os.getcwd()
 
 
 class _HotOpener:
@@ -2559,7 +2546,7 @@ def _record_touch_event(payload: dict, hot: _HotOpener) -> None:
         # explicitly silenced and cannot act on is noise. Resolved before the path is made
         # because the touch root depends on where the store was found (spec D2).
         location = resolve_store_location(
-            root=os.environ.get("CLAUDE_PROJECT_DIR"), warn_on_create=False, search_ancestors=True
+            root=claude_project_root(), warn_on_create=False, search_ancestors=True
         )
         path = _touch_path(payload.get("tool_input"), _touch_root(location))
         if path is None:
@@ -2667,7 +2654,20 @@ def _clip_choice(sentence: str, limit: int) -> str:
     return clipped
 
 
-def _record_line(record: Record) -> str:
+def _rejected_excerpt(rejected: object) -> str:
+    """Clip authored negative guidance for a file block, preferring a marked current rule."""
+    if not isinstance(rejected, str):
+        return ""
+    text = " ".join(rejected.split())
+    prefix = ""
+    if marker := re.search(r"\bstill rejected:\s*(?=\S)", text, re.IGNORECASE):
+        text = text[marker.end() :]
+        prefix = "… "
+    room = _RECORD_REJECTED_CHARS - len(prefix)
+    return prefix + (text if len(text) <= room else _clip_choice(text, room - 1))
+
+
+def _record_line(record: Record, *, include_rejected: bool = False) -> str:
     decision = record.decision
     if record.record_type == "fact":
         trust = " [unratified]" if record.proposed else ""
@@ -2679,16 +2679,20 @@ def _record_line(record: Record) -> str:
         title += " [unratified]"
     choice = _clip_choice(_first_sentence(decision["choice"]), _RECORD_CHOICE_CHARS)
     gist = f" — {choice}" if choice else ""
+    if include_rejected and (excerpt := _rejected_excerpt(decision.get("rejected"))):
+        gist += f" (rejected: {excerpt})"
     return f"- [{decision['kind']}] {title}{gist} (id {decision['id']})"
 
 
-def _answer_record_line(record: Record, seen: list[Record] | None) -> str:
+def _answer_record_line(
+    record: Record, seen: list[Record] | None, *, include_rejected: bool = False
+) -> str:
     """Reference only an identical full copy already rendered in this answer.
 
     Compare whole snapshots, including hidden authored fields and trust, rather than IDs
     or clipped gists. Callers own the small list; it never outlives one assembled answer.
     """
-    full = _record_line(record)
+    full = _record_line(record, include_rejected=include_rejected)
     if seen is None:
         return full
     if record in seen:
@@ -2744,7 +2748,7 @@ def _records_block(
     """
     shown = _shown_slice(records)
     lines = [f"Recorded for {rel} ({len(shown)} of {len(records)}, mistakes first):"]
-    lines += [_answer_record_line(r, seen) for r in shown]
+    lines += [_answer_record_line(r, seen, include_rejected=True) for r in shown]
     if exact_path:
         lines[1:] = [line.replace("]", f"]{_FILE_BOUND_TAG}", 1) for line in lines[1:]]
     more = len(records) > len(shown) and not never_synced
@@ -2853,8 +2857,18 @@ def _journal_delivery(
             on_error(error)
 
 
+def _file_delivery_output(text: str) -> dict:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}
+
+
 def _select_delivery(
-    files: list[str], index: HotIndex, hot: _HotOpener, root: str, expanded: set[str]
+    files: list[str],
+    index: HotIndex,
+    hot: _HotOpener,
+    root: str,
+    expanded: set[str],
+    *,
+    byte_budget: int | None = None,
 ) -> (
     tuple[
         dict[str, list[str]],
@@ -2897,6 +2911,7 @@ def _select_delivery(
     room = HOOK_CONTEXT_MAX_CHARS - len(MEMORY_GUARD_LINE) - len(omission.format(count=9999)) - 1
     left_out = 0
     legend_room = len(FILE_BOUND_LEGEND) + 1
+    blocks: list[str] = []
     for rel in sorted(dict.fromkeys(files), key=new_reach.__contains__):
         if rel not in anchored:
             continue
@@ -2916,6 +2931,18 @@ def _select_delivery(
             if size > room:
                 left_out += 1
                 continue
+            if byte_budget is not None:
+                # Reserve the envelope, legend, and omission line before claiming. Repeated
+                # records and refused claims can only shorten the final serialization.
+                lines = [MEMORY_GUARD_LINE, *blocks, block]
+                if exact_path or legend_room == 0:
+                    lines.append(FILE_BOUND_LEGEND)
+                lines.append(omission.format(count=len(files)))
+                stdout = json.dumps(_file_delivery_output("\n".join(lines))) + "\n"
+                if len(stdout.encode("utf-8")) > byte_budget:
+                    left_out += 1
+                    continue
+                blocks.append(block)
             room -= size
             if exact_path:
                 legend_room = 0
@@ -2962,7 +2989,7 @@ def _render_delivery(
     return "\n".join(lines)
 
 
-def _delivery(payload: dict, hot: _HotOpener) -> str | None:
+def _delivery(payload: dict, hot: _HotOpener, *, byte_budget: int | None = None) -> str | None:
     """The text :func:`pre_tool_use` hands the agent for this call, or ``None`` for nothing.
 
     The order is the one the three delivery rules need: the files are taken first (no index is
@@ -2989,7 +3016,7 @@ def _delivery(payload: dict, hot: _HotOpener) -> str | None:
     # warn_on_create=False: a tool call never creates a store (D3), so the "creating new
     # store" notice would announce something that is not going to happen.
     location = resolve_store_location(
-        root=os.environ.get("CLAUDE_PROJECT_DIR"), warn_on_create=False, search_ancestors=True
+        root=claude_project_root(), warn_on_create=False, search_ancestors=True
     )
     root = _touch_root(location)
     expanded: set[str] = set()
@@ -3000,7 +3027,7 @@ def _delivery(payload: dict, hot: _HotOpener) -> str | None:
     if index is None:
         return None
 
-    selected = _select_delivery(files, index, hot, root, expanded)
+    selected = _select_delivery(files, index, hot, root, expanded, byte_budget=byte_budget)
     if selected is None:
         return None
     anchored, chosen, left_out, withheld_by_file, exact = selected
@@ -3283,7 +3310,7 @@ def _agent_brief(payload: dict, hot: _HotOpener, host_family: str) -> dict | Non
     from ..config import resolve_store_location
 
     location = resolve_store_location(
-        root=os.environ.get("CLAUDE_PROJECT_DIR"), warn_on_create=False, search_ancestors=True
+        root=claude_project_root(host_family), warn_on_create=False, search_ancestors=True
     )
     index = hot(location.path)
     if index is None:
@@ -3336,7 +3363,7 @@ def _bind_mcp_caller(payload: dict, hot: _HotOpener) -> bool:
         from ..hot_index import HotIndex
 
         location = resolve_store_location(
-            root=os.environ.get("CLAUDE_PROJECT_DIR"), warn_on_create=False, search_ancestors=True
+            root=claude_project_root(), warn_on_create=False, search_ancestors=True
         )
         index = HotIndex.open(
             location.path,
@@ -3352,17 +3379,17 @@ def _bind_mcp_caller(payload: dict, hot: _HotOpener) -> bool:
     return True
 
 
-def _hook_output(payload: dict, hot: _HotOpener) -> dict:
+def _hook_output(payload: dict, hot: _HotOpener, *, grok: bool = False) -> dict:
     """What :func:`pre_tool_use` prints: the Agent branch's ``updatedInput`` for a subagent
     spawn, else the Read path's ``additionalContext``, else ``{}``."""
     if _bind_mcp_caller(payload, hot):
         return {}
     if payload.get("tool_name") in _AGENT_TOOLS:
         return _agent_brief(payload, hot, _host_family()) or {}
-    text = _delivery(payload, hot)
+    text = _delivery(payload, hot, byte_budget=_GROK_PRETOOL_OUTPUT_MAX_BYTES if grok else None)
     if text is None:
         return {}
-    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}
+    return _file_delivery_output(text)
 
 
 def pre_tool_use() -> None:
@@ -3417,6 +3444,9 @@ def pre_tool_use() -> None:
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
+    # The Claude-compatible Grok registration can leave SIDEGRAPH_HOST set to Claude.
+    raw_tool = payload.get("tool_name")
+    grok = _host_family() == "grok" or (isinstance(raw_tool, str) and raw_tool in _GROK_TOOLS)
     hot = _HotOpener(diagnostics, run)
     try:
         try:
@@ -3429,7 +3459,7 @@ def pre_tool_use() -> None:
         # The delivery does not read the touch row. see design/superpowers/specs/
         # 2026-11-05-hook-wait-and-digest-recheck.md (D2)
         try:
-            output = _hook_output(payload, hot)
+            output = _hook_output(payload, hot, grok=grok)
         except Exception as error:
             run.note(error)
             diagnostics.report("delivery", error)

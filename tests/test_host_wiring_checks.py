@@ -115,7 +115,7 @@ def test_t1_session_start_names_its_version_once_after_the_standing_instruction(
 
     line = f"Sidegraph {sidegraph.__version__}"
     assert ctx.count(line) == 1
-    assert ctx.startswith(f"{hooks.STANDING_SEARCH_INSTRUCTION}\n\n{line}\n\n")
+    assert ctx.startswith(f"{hooks.SESSION_START_INSTRUCTION}\n\n{line}\n\n")
 
 
 # -- T2: version-skew ------------------------------------------------------------------------

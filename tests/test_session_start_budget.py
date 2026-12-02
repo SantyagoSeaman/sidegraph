@@ -192,7 +192,7 @@ def test_a_long_unicode_project_path_with_a_stray_store_stays_within_limits(
     out = json.loads(raw)
     assert "systemMessage" in out  # the stray-store notice
     assert out["hookSpecificOutput"]["additionalContext"].startswith(
-        hooks.STANDING_SEARCH_INSTRUCTION
+        hooks.SESSION_START_INSTRUCTION
     )
 
 
@@ -251,6 +251,27 @@ def test_an_early_exit_under_the_limits_is_printed_unchanged():
         "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "line"},
     }
     assert hooks._bounded_output("notice", "line") == json.dumps(output)
+
+
+@pytest.mark.parametrize("surface", ["map", "early-exit"])
+def test_session_start_budget_counts_crlf_on_the_wire(surface):
+    cap = 14 * 1024
+    notice = "n" * 7_000
+    overhead = len(hooks._session_line(notice, "").encode("utf-8"))
+    context = "c" * (cap - overhead - 1)
+    assert len(hooks._session_line(notice, context).encode("utf-8")) + 2 == cap + 1
+    line = (
+        hooks._fit_session_output(context, [], [], [notice])
+        if surface == "map"
+        else hooks._bounded_output(notice, context)
+    )
+    wire = io.BytesIO()
+    with io.TextIOWrapper(wire, encoding="utf-8", newline="\r\n") as stdout:
+        print(line, file=stdout, flush=True)
+        raw = wire.getvalue()
+    assert raw.endswith(b"\r\n")
+    assert len(raw) <= cap
+    assert _context(raw).startswith("c")
 
 
 def _sections(*pairs: tuple[str, list[str]]) -> list[MapSection]:
@@ -330,7 +351,7 @@ def test_cached_map_with_unicode_global_mistakes_fits_the_byte_cap(tmp_path, mon
     ctx = _context(raw)
     assert len(ctx) < hooks.HOOK_CONTEXT_MAX_CHARS
     assert len(raw) > hooks.SESSION_START_OUTPUT_BUDGET - 1500
-    assert ctx.startswith(hooks.STANDING_SEARCH_INSTRUCTION)
+    assert ctx.startswith(hooks.SESSION_START_INSTRUCTION)
     assert hooks.version_line() in ctx
     assert "## Global mistakes & constraints" in ctx
     kept = [line for line in ctx.splitlines() if line.startswith("- [gotcha]")]

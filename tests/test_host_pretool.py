@@ -186,6 +186,7 @@ def test_pretool_delivers_records_for_a_single_file_glob(tmp_path, monkeypatch, 
     (tmp_path / "src").mkdir()
     (tmp_path / "src/a.py").touch()
     _seed_anchored_decision(db, "src/a.py", "Resolve the file named by the search")
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     payload = {
         "session_id": "glob-read",

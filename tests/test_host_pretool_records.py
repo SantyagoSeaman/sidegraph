@@ -68,6 +68,7 @@ class Project:
         kind: DecisionKind = DecisionKind.GOTCHA,
         status: DecisionStatus = DecisionStatus.ACCEPTED,
         choice: str = "Do the thing.",
+        rejected: str | None = None,
         age_days: float = 0.0,
         supersedes: str | None = None,
     ) -> Decision:
@@ -80,6 +81,7 @@ class Project:
                 status=status,
                 context="c",
                 choice=choice,
+                rejected=rejected,
                 valid_from=datetime.now(UTC) - timedelta(days=age_days),
                 supersedes=supersedes,
                 provenance=Provenance(source="manual"),
@@ -143,6 +145,7 @@ def _payload(tool: str, session: str = SESSION, agent: str | None = None, **tool
 
 
 def _run(monkeypatch, capsys, project: Project, payload: dict, env: dict | None = None) -> dict:
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project.root))
     monkeypatch.setenv("SIDEGRAPH_DIR", str(project.store_dir))
     for key, value in (env or {}).items():
@@ -165,6 +168,51 @@ def _files_in(text: str) -> list[str]:
 
 
 # -- T1: the block ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("rejected", "excerpt"),
+    [
+        (
+            "The old rule was tried.\nSTILL Rejected:\nKeying on `agent_type`.",
+            "… Keying on `agent_type`.",
+        ),
+        (
+            "The old shortcut lost changes.\nPreserve the lock.",
+            "The old shortcut lost changes. Preserve the lock.",
+        ),
+        ("The first alternative. Still rejected:  ", "The first alternative. Still rejected:"),
+        ("\t\n", None),
+        (None, None),
+        ("界" * 125, "界" * 119 + "…"),
+        ("`" + "λ" * 125 + "`", "λ" * 118 + "…"),
+        ("Old rule. Still rejected: " + "界" * 125, "… " + "界" * 117 + "…"),
+        (
+            "This phrase says instill rejected: verbatim.",
+            "This phrase says instill rejected: verbatim.",
+        ),
+    ],
+)
+def test_read_gist_shows_the_rejected_excerpt(project, monkeypatch, capsys, rejected, excerpt):
+    decision = project.record("a.py", "Choose a safe path", rejected=rejected)
+    text = _text(_run(monkeypatch, capsys, project, _payload("Read", file_path="a.py")))
+    suffix = f" (rejected: {excerpt})" if excerpt is not None else ""
+    assert [line for line in text.splitlines() if f"(id {decision.id})" in line] == [
+        f"- [gotcha] Choose a safe path — Do the thing.{suffix} (id {decision.id})"
+    ]
+
+
+def test_a_damaged_rejection_does_not_hide_either_files_records(project, monkeypatch, capsys):
+    broken = project.record("a.py", "Keep the first decision", rejected="Original rejection.")
+    healthy = project.record("b.py", "Keep the second decision", rejected="Avoid losing records.")
+    damaged = broken.model_dump(mode="json")
+    damaged["rejected"] = ["not a string"]
+    with sqlite3.connect(project.store_dir / "index.db") as conn:
+        conn.execute("UPDATE decisions SET data = ? WHERE id = ?", (json.dumps(damaged), broken.id))
+    text = _text(_run(monkeypatch, capsys, project, _bash("cat a.py b.py")))
+    assert _files_in(text) == ["a.py", "b.py"]
+    assert f"- [gotcha] Keep the first decision — Do the thing. (id {broken.id})" in text
+    assert f" (rejected: Avoid losing records.) (id {healthy.id})" in text
 
 
 def test_t1_a_read_delivers_the_records_byte_for_byte(project, monkeypatch, capsys):
@@ -557,6 +605,48 @@ def test_t4_the_block_stays_under_the_hosts_character_cap(bash_project, monkeypa
     monkeypatch.setattr(hooks, "HOOK_CONTEXT_MAX_CHARS", 9500)
     later = _run(monkeypatch, capsys, bash_project, _bash("cat c.py"))
     assert _files_in(_text(later)) == ["c.py"]  # left out, not spent
+
+
+def test_rejected_excerpt_is_sized_before_the_file_claim(project, monkeypatch, capsys):
+    decision = project.record("a.py", "Use a stable path", rejected="Avoid stale state.")
+    block_without_excerpt = (
+        "Recorded for a.py (1 of 1, mistakes first):\n"
+        f"- [gotcha] Use a stable path — Do the thing. (id {decision.id})"
+    )
+    omission = hooks._PRETOOL_OMITTED
+    cap = len(GUARD) + len(block_without_excerpt) + len(omission.format(count=9999)) + 2
+    with monkeypatch.context() as limited:
+        limited.setattr(hooks, "HOOK_CONTEXT_MAX_CHARS", cap)
+        early = _text(_run(monkeypatch, capsys, project, _payload("Read", file_path="a.py")))
+    assert early == omission.format(count=1)
+    assert len(early) <= cap
+    assert project.meta("pretool_file:%") == {}
+
+    later = _text(_run(monkeypatch, capsys, project, _payload("Read", file_path="a.py")))
+    assert f" (rejected: Avoid stale state.) (id {decision.id})" in later
+
+
+@pytest.mark.parametrize("host", ["grok", "claude"])
+def test_grok_file_blocks_respect_serialized_stdout_cap_before_claiming(
+    project, monkeypatch, capsys, host
+):
+    monkeypatch.chdir(project.root)
+    project.record("a.py", "First decision", rejected="😀" * 120)
+    project.record("b.py", "Second decision", rejected="😀" * 120)
+    # Exercise the byte boundary with short paths and otherwise ordinary decisions.
+    cap = 2_100
+    monkeypatch.setattr(hooks, "_GROK_PRETOOL_OUTPUT_MAX_BYTES", cap, raising=False)
+    env = {"SIDEGRAPH_HOST": host}
+    payload = _payload("run_terminal_command", command="cat a.py b.py")
+    out = _run(monkeypatch, capsys, project, payload, env)
+    body = _text(out)
+    assert len(body) < cap
+    assert len((json.dumps(out) + "\n").encode()) <= cap
+    assert _files_in(body) == ["a.py"]
+    assert body.endswith(hooks._PRETOOL_OMITTED.format(count=1))
+
+    retry = _run(monkeypatch, capsys, project, _payload("read_file", target_file="b.py"), env)
+    assert _files_in(_text(retry)) == ["b.py"]
 
 
 def test_t4_when_every_block_is_left_out_the_closing_line_still_says_so(

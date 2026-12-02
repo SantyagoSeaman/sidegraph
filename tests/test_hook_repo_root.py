@@ -9,14 +9,17 @@ see design/superpowers/specs/2026-11-03-claude-plugin-bundled-runtime-design.md 
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
+from importlib import import_module
 from pathlib import Path
 
 import pytest
 
+from tests.test_host_stop import _codex_rollout, _substantial
 from tests.test_hot_path_imports import ANCHORED, _repo
 
 ENTRIES = [
@@ -52,7 +55,7 @@ def _run_probe(
 ) -> subprocess.CompletedProcess:
     sub = project / "sub"
     sub.mkdir(exist_ok=True)
-    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(project)}
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(project), "SIDEGRAPH_HOST": "claude"}
     return subprocess.run(
         [sys.executable, "-c", PROBE.format(module=module, entry=entry, args=args)],
         input="{}",
@@ -189,3 +192,118 @@ def test_session_start_from_a_subdirectory_answers_as_from_the_root(tmp_path):
     sub_map = json.loads(from_sub)["hookSpecificOutput"]
     assert sub_map == json.loads(from_root)["hookSpecificOutput"]
     assert "Never call foo twice" in sub_map["additionalContext"]
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+@pytest.mark.parametrize(("module", "entry"), ENTRIES)
+def test_only_claude_uses_the_project_variable_to_find_the_store(
+    tmp_path, monkeypatch, capsys, module, entry, host
+):
+    project, _ = _repo(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    cwd, claude_root = (other, project) if host == "claude" else (project, other)
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(claude_root))
+    monkeypatch.setenv("SIDEGRAPH_HOST", host)
+    monkeypatch.setenv("SIDEGRAPH_DIR", ".sidegraph")
+
+    payload = {"session_id": "project-root", "source": "startup"}
+    if entry == "stop":
+        payload["transcript_path"] = (
+            _codex_rollout(tmp_path, "rollout.jsonl", prompts=("first", "second"))
+            if host == "codex"
+            else _substantial(tmp_path)
+        )
+    elif entry == "pre_tool_use":
+        payload.update(tool_name="Read", tool_input={"file_path": str(project / ANCHORED)})
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    getattr(import_module(module), entry)()
+    output = json.loads(capsys.readouterr().out)
+    if entry == "stop":
+        assert output.get("decision") == "block", output
+    else:
+        expected = "1 record anchored" if entry == "subagent_start" else "Never call foo twice"
+        assert "hookSpecificOutput" in output, output
+        assert expected in output["hookSpecificOutput"]["additionalContext"]
+
+
+@pytest.mark.parametrize(
+    "project_dir",
+    [
+        "valid",
+        pytest.param(
+            "trailing-space",
+            marks=pytest.mark.skipif(os.name == "nt", reason="Windows trims directory names"),
+        ),
+        "relative",
+        pytest.param(
+            "relative-spaced-checkout",
+            marks=pytest.mark.skipif(os.name == "nt", reason="Windows trims directory names"),
+        ),
+        "missing",
+        "unset",
+    ],
+)
+@pytest.mark.parametrize(("module", "entry"), ENTRIES)
+def test_claude_hooks_and_mcp_open_the_same_store(
+    tmp_path, monkeypatch, module, entry, project_dir
+):
+    from sidegraph import config, server
+    from sidegraph.host import mcp_entry
+    from tests.test_mcp_entry_repo_root import _git_repo
+
+    if project_dir == "relative-spaced-checkout":
+        foreign = _git_repo(tmp_path / "B")
+        current = _git_repo(tmp_path / "B ")
+    else:
+        current = _git_repo(tmp_path / "current")
+        foreign = _git_repo(tmp_path / "foreign")
+    source = current / "sub"
+    source.mkdir()
+    nested = current / "nested"
+    spaced = tmp_path / "foreign "
+    expected = {"valid": foreign, "trailing-space": spaced}.get(project_dir, current)
+    for repo in {current, foreign, nested, expected}:
+        (repo / ".sidegraph").mkdir(parents=True)
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
+    monkeypatch.setenv("SIDEGRAPH_DIR", ".sidegraph")
+    root = {
+        "valid": str(foreign),
+        "trailing-space": str(spaced),
+        "relative": "nested",
+        "relative-spaced-checkout": "..",
+        "missing": str(foreign / "not-a-directory"),
+    }.get(project_dir)
+    if root is None:
+        monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    else:
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", root)
+
+    resolved = []
+    original = config.resolve_store_location
+
+    def resolve(*args, **kwargs):
+        location = original(*args, **kwargs)
+        resolved.append(Path(location.path).resolve())
+        return location
+
+    monkeypatch.setattr(config, "resolve_store_location", resolve)
+    monkeypatch.chdir(source)
+    monkeypatch.setattr(sys, "argv", [entry, "--repo-root"])
+    payload = {"session_id": "same-store", "tool_name": "Read", "tool_input": {"file_path": "a.py"}}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    getattr(import_module(module), entry)()
+
+    assert resolved
+    hook_stores = set(resolved)
+    resolved.clear()
+    monkeypatch.chdir(source)
+    assert os.environ.get("CLAUDE_PROJECT_DIR") == root
+    monkeypatch.setattr(sys, "argv", ["sidegraph-mcp", "--repo-root"])
+    monkeypatch.setattr(server, "main", lambda prepare: resolve(search_ancestors=True))
+    mcp_entry.main()
+
+    assert os.environ.get("CLAUDE_PROJECT_DIR") == root
+    assert hook_stores == set(resolved) == {(expected / ".sidegraph").resolve()}

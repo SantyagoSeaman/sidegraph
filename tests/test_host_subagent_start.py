@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 import sidegraph.host.subagent as subagent
-from sidegraph.host.hooks import STANDING_SEARCH_INSTRUCTION
+from sidegraph.host.subagent import SUBAGENT_SEARCH_INSTRUCTION
 from sidegraph.schema import AnchorBinding, DecisionKind, DecisionStatus, Entity, EntityKind
 from sidegraph.store import Store
 from sidegraph.store_layout import VOLATILE_STALE_KEY
@@ -190,7 +190,7 @@ def test_t1_a_claude_subagent_gets_the_call_and_the_counts(
     text = _brief(_run(monkeypatch, capsys, root, store_dir, CLAUDE_PAYLOAD, env))
     assert "get_task_context(files=" in text
     assert "retrieve_decisions(query=" in text
-    assert text.startswith(STANDING_SEARCH_INSTRUCTION)
+    assert text.startswith(SUBAGENT_SEARCH_INSTRUCTION)
     assert _numbers(text) == expected
     assert len(text) < 800
 
@@ -225,7 +225,7 @@ def test_t2_a_codex_subagent_gets_the_same_brief_in_keys_codex_accepts(
     assert set(out) <= _CODEX_OUTPUT_KEYS
     text = _brief(out)
     assert "get_task_context(files=" in text
-    assert text.startswith(STANDING_SEARCH_INSTRUCTION)
+    assert text.startswith(SUBAGENT_SEARCH_INSTRUCTION)
     assert _numbers(text) == _DEFAULT
     assert len(text) < 800
 

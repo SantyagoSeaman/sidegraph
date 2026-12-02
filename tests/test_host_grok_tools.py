@@ -49,7 +49,7 @@ def _grok(project: Project, tool: str, session: str, cwd: Path, **tool_input) ->
 
 
 def _call(monkeypatch, capsys, project: Project, payload: dict) -> dict:
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project.root))
+    monkeypatch.chdir(project.root)
     monkeypatch.setenv("SIDEGRAPH_DIR", str(project.store_dir))
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
     hooks.pre_tool_use()

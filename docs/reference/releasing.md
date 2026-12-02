@@ -188,14 +188,39 @@ through a Ready pull request, then run the clean-tree preflight on merged `main`
     `uv run python -m tools.bench_hosts l1 --release X.Y.Z`; a tag-mode FAIL blocks the promote;
     the fix ships as X.Y.(Z+1). The smoke fetches the tag into the public checkout when it is
     missing and refreshes the `sidegraph` index entry in every uv cache its hosts use, so it can run
-    right after the publish. The `--python 3.13` flag of that smoke leaves two routes
-    uncovered, so on a machine whose newest Python is a minor released after 3.13, run
-    `sidegraph-doctor --help` through `uvx` with the pin (`sidegraph==X.Y.Z`) but no `--python`
-    flag, adding `--refresh-package sidegraph` (without it uv can answer "no version" from an
-    index cached before the publish), and `pip install sidegraph==X.Y.Z` into a venv of that
-    Python. Both must succeed; a
-    failure blocks the promote, and the fix ships as X.Y.(Z+1), like a tag-mode FAIL. Then
-    promote with `tools/promote-release.sh vX.Y.Z` (see [Publish and promote](#publish-and-promote)).
+    right after the publish. Run the two remaining checks on the newest installed CPython on
+    a machine with a newer minor than 3.13. List the installed versions and set `newest` to the
+    exact version you selected. The temporary uvx environment prints its interpreter and runs
+    `sidegraph-doctor --help`. Refresh the package index entry so uv can see the new release.
+    Keep the log from each attempt, including stderr. A first run seconds after the release
+    appeared on PyPI once exited 1, and its output was lost.
+
+    ```bash
+    uv python list --only-installed
+    release=X.Y.Z
+    newest=3.14.4  # Replace with the newest installed CPython version.
+    (
+      set -e -o pipefail
+      newest_python=$(uv python find --system --no-project --no-python-downloads "$newest")
+      smoke_log=$(mktemp "${TMPDIR:-/tmp}/sidegraph-doctor-$release.XXXXXX")
+      printf 'Saving smoke output to %s\n' "$smoke_log"
+      uvx --from "sidegraph==$release" --python "$newest_python" \
+        --refresh-package sidegraph python -c '
+    import sys
+    from importlib.metadata import distribution
+
+    package = distribution("sidegraph")
+    (doctor,) = package.entry_points.select(group="console_scripts", name="sidegraph-doctor")
+    print(f"Sidegraph {package.version} on Python {sys.version.split()[0]} ({sys.executable})", flush=True)
+    raise SystemExit(doctor.load()())
+    ' --help 2>&1 | tee "$smoke_log"
+    )
+    ```
+
+    Run `pip install sidegraph==X.Y.Z` in a venv created with the same interpreter.
+    Both must succeed. A failure blocks the promote, and the fix ships as X.Y.(Z+1), like a
+    tag-mode FAIL. Then promote with `tools/promote-release.sh vX.Y.Z` (see
+    [Publish and promote](#publish-and-promote)).
 
 Only after all eleven steps is the release done. A requested
 [desktop smoke](#desktop-smoke-when-requested) or requested

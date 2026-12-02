@@ -16,15 +16,23 @@ Without a usable cache of accepted domains, the hook also shows the largest grap
 recorded decisions and known facts. Browse named domains in the Portal or with `list_domains`
 and `drill_down`.
 
-The host adds the standing instruction:
+The hook opens with an introduction to reading and recording project memory.
 
-> Before you search or read files to answer a question about this project or to plan a change,
-> call retrieve_decisions(query="…") with a few words that name the topic — decisions, gotchas and
-> abandoned approaches are indexed here. For files or symbols you are about to change, call
-> get_task_context(files=[…]) with repo-relative paths, or
-> get_task_context(entities=[{"name": "…"}]) when you know a symbol's name and not its file; there
-> is no need to search for the path first. Before a non-trivial change, run the sidegraph
-> check-plan skill if it is available. If a tool is listed only by name, load it first.
+> Sidegraph is a plugin that keeps this project's decision graph: decisions, rejected
+> alternatives and gotchas, anchored to the code and shared by sessions and agents. Use it to
+> learn why things are the way they are before you change them, and to record what you learn.
+>
+> Read: Before you search or read files to answer a question about this project or to plan a
+> change, call retrieve_decisions(query="…") with a few words that name the topic. For files or
+> symbols you are about to change, call get_task_context(files=[…]) with repo-relative paths, or
+> get_task_context(entities=[{"name": "…"}]) when you know a symbol's name and not its file;
+> there is no need to search for the path first. Before a non-trivial change, run the sidegraph
+> check-plan skill if it is available.
+>
+> Record: call propose_decisions for a choice you made, an approach you abandoned or a trap you
+> found; call supersede_decision when a record became false.
+>
+> If a tool is listed only by name, load it first.
 
 The version line identifies the running package. Diagnostic lines indicate follow-up work. See [captured output](../reference/examples.md#sessionstart-map).
 

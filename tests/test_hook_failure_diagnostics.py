@@ -76,7 +76,7 @@ def test_pretool_delivery_failure_and_cleanup_keep_one_answer(project, monkeypat
 def test_pretool_success_survives_close_failure(project, monkeypatch, capfd):
     output = {"hookSpecificOutput": {"additionalContext": "already delivered"}}
     _input(monkeypatch, {})
-    monkeypatch.setattr(hooks, "_hook_output", lambda *args: output)
+    monkeypatch.setattr(hooks, "_hook_output", lambda *args, **kwargs: output)
 
     def close(self):
         raise OSError("private store path")

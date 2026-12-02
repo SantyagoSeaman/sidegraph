@@ -78,6 +78,7 @@ def _remember(store_path: Path, title: str, file_path: str | None = None) -> Non
 
 
 def _launch(monkeypatch, directory: Path, **env: str) -> None:
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     """What the manifests do: cd to the launch directory, relative store."""
     monkeypatch.chdir(directory)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(directory))

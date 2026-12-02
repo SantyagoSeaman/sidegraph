@@ -102,8 +102,7 @@ extension. Codex's umbrella `session_id` groups those threads. The 60-second dup
 check applies while the thread still owns the checkout's briefing mark. Alternating
 threads replace each other's mark and can each deliver a briefing. Threads that start close
 together can shorten the later thread's window enough to omit **What changed**.
-The briefing resolves relative store paths from the Codex checkout, while the standing hooks
-still honor an inherited `CLAUDE_PROJECT_DIR`.
+The briefing and standing hooks resolve relative store paths from the Codex checkout.
 
 See the [full contract](../reference/codex-wiring.md#hooks-ga).
 
@@ -212,9 +211,9 @@ registered `sidegraph` server carries `"cwd": null`. So the plugin pins the proj
 `codex/hooks.json` runs `cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"` (the
 `commandWindows` form does `git rev-parse` and `Set-Location`) before anything else, the same
 way the manual `.codex/hooks.json` recipe above does, instead of assuming an ambient project
-directory. `codex/mcp.json` passes `--repo-root` to `sidegraph-mcp`, which anchors the server
-to the project: `CLAUDE_PROJECT_DIR` when set, else the git top-level, else the cwd. That
-anchoring, not a plugin-provided variable, is what keeps `SIDEGRAPH_DIR`/`SIDEGRAPH_GRAPH`
-pointed at the right repo.
+directory. `codex/mcp.json` passes `--repo-root` to `sidegraph-mcp`, which uses the working
+directory's git top-level when available. The hooks and server ignore an inherited
+`CLAUDE_PROJECT_DIR`, so relative `SIDEGRAPH_DIR` and `SIDEGRAPH_GRAPH` still resolve in the
+Codex checkout.
 
 The [native verification record](../reference/codex-wiring.md#native-verification) describes the checked plugin install, upgrade and trust behavior.

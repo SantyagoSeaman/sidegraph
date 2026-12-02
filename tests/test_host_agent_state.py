@@ -57,7 +57,8 @@ def _sub(agent_id: str, path: str, agent_type: str = "Explore") -> dict:
 
 def _run(monkeypatch, capsys, payload, db, extra_env=None):
     monkeypatch.setenv("SIDEGRAPH_DIR", str(db))
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", "/work/repo")
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(db.parent))
     for key, value in (extra_env or {}).items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
@@ -192,8 +193,8 @@ def test_a_subagent_touch_is_a_row_with_the_agent_under_the_parent_session(
 ):
     db = tmp_path / "db"
     Store(db).close()  # the hook records into an existing store; it never creates one
-    _run(monkeypatch, capsys, _sub(A, "/work/repo/" + PATH_A), db)
-    _run(monkeypatch, capsys, _main("/work/repo/" + PATH_B), db)
+    _run(monkeypatch, capsys, _sub(A, str(tmp_path / PATH_A)), db)
+    _run(monkeypatch, capsys, _main(str(tmp_path / PATH_B)), db)
 
     store = Store(db)
     rows = store._conn.execute(
@@ -209,9 +210,9 @@ def test_stats_still_counts_the_agent_tree_as_one_session(tmp_path, monkeypatch,
     """Red against a session id that folds the agent in: each subagent would be a session."""
     db = tmp_path / "db"
     Store(db).close()  # the hook records into an existing store; it never creates one
-    _run(monkeypatch, capsys, _main("/work/repo/" + PATH_A), db)
-    _run(monkeypatch, capsys, _sub(A, "/work/repo/" + PATH_A), db)
-    _run(monkeypatch, capsys, _sub(B, "/work/repo/" + PATH_B), db)
+    _run(monkeypatch, capsys, _main(str(tmp_path / PATH_A)), db)
+    _run(monkeypatch, capsys, _sub(A, str(tmp_path / PATH_A)), db)
+    _run(monkeypatch, capsys, _sub(B, str(tmp_path / PATH_B)), db)
 
     report = build_report(db, None)
 

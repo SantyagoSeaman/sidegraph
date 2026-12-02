@@ -14,17 +14,25 @@ Without that cache, the on-demand fallback also shows `## Communities` when a gr
 It lists the largest communities by member count and labels each by its god node.
 See the [SessionStart map](../concepts/retrieval.md#sessionstart-toc).
 
-Either way, `session_start` prepends the same standing instruction ahead of whichever
-renderer's text follows — added once at the hook-assembly level, not inside either renderer
-(see [`reference/hooks.md`](hooks.md#sidegraph-session-start)):
+The `session_start` hook adds an introduction and the version line before any map text.
+The introduction explains what Sidegraph holds and how to read and record project memory.
+See the [hook reference](hooks.md#sidegraph-session-start).
 
-> Before you search or read files to answer a question about this project or to plan a change,
-> call retrieve_decisions(query="…") with a few words that name the topic — decisions, gotchas and
-> abandoned approaches are indexed here. For files or symbols you are about to change, call
-> get_task_context(files=[…]) with repo-relative paths, or
-> get_task_context(entities=[{"name": "…"}]) when you know a symbol's name and not its file; there
-> is no need to search for the path first. Before a non-trivial change, run the sidegraph
-> check-plan skill if it is available. If a tool is listed only by name, load it first.
+> Sidegraph is a plugin that keeps this project's decision graph: decisions, rejected
+> alternatives and gotchas, anchored to the code and shared by sessions and agents. Use it to
+> learn why things are the way they are before you change them, and to record what you learn.
+>
+> Read: Before you search or read files to answer a question about this project or to plan a
+> change, call retrieve_decisions(query="…") with a few words that name the topic. For files or
+> symbols you are about to change, call get_task_context(files=[…]) with repo-relative paths, or
+> get_task_context(entities=[{"name": "…"}]) when you know a symbol's name and not its file;
+> there is no need to search for the path first. Before a non-trivial change, run the sidegraph
+> check-plan skill if it is available.
+>
+> Record: call propose_decisions for a choice you made, an approach you abandoned or a trap you
+> found; call supersede_decision when a record became false.
+>
+> If a tool is listed only by name, load it first.
 
 Unlike the `PreToolUse` records block below (which fires only when a `Read`, `Edit`, `Write`,
 `Grep` or supported Bash read names a file with records), this instruction is unconditional
@@ -35,8 +43,8 @@ The call it names for a question or a plan is `retrieve_decisions(query=…)`;
 `get_task_context` is for the files and symbols about to change.
 
 The next line names the package the hooks run, so a session that launched an old install says so
-in its own context: `Sidegraph X.Y.Z`, where `X.Y.Z` is the running version. It appears in every
-`SessionStart` that injects the map.
+in its own context: `Sidegraph X.Y.Z`, where `X.Y.Z` is the running version. It appears with the
+introduction even if the map is empty.
 
 Both renderers also inject:
 
@@ -57,9 +65,8 @@ respective lines. The [hooks reference](hooks.md#sidegraph-session-start) owns t
 check order and notice rules. Use [troubleshooting](../guides/troubleshooting.md) to choose
 a follow-up action.
 
-If the store was initialized but is empty and no graph exists, this renders a short stub: the instruction, the
-version line, the header and a line saying there is no code graph. That's expected on a freshly initialized
-repo, not an error.
+An initialized but empty store without a graph gives the agent the instruction, the version
+and a line explaining that there is no code graph. The map appears when a section has entries.
 
 ### `Stop` — `sidegraph-stop`
 
@@ -168,8 +175,8 @@ spawns, and Codex does not carry it. See the
 No matcher. A subagent (Explore, Plan, general-purpose, or one you define) starts without the
 `SessionStart` context, and Explore and Plan agents load no `CLAUDE.md` either, so nothing
 standing tells one that decision memory exists. When Claude Code creates a subagent, this hook
-answers with an `additionalContext` that arrives in front of its first turn: the same standing
-call `SessionStart` gives the main agent (`retrieve_decisions(query=…)` before searching for
+answers with an `additionalContext` that arrives in front of its first turn. The brief opens
+with a short search instruction (`retrieve_decisions(query=…)` before searching for
 a question or a plan, `get_task_context(files=[…])` with repo-relative paths for the files about
 to change, or with a symbol's name alone when its file is not known, the check-plan skill
 before a non-trivial change, and a reminder to load the tool first if it is listed only by

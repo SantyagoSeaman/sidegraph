@@ -130,7 +130,7 @@ def _entry_text(
     elif event == "stop":
         payload.update(_stop_payload(root, family))
     env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
-    if family in ("claude", "muse"):
+    if family == "claude":
         env["CLAUDE_PROJECT_DIR"] = str(root)
     done = subprocess.run(
         [sys.executable, "-c", f"from sidegraph.host.{module} import {function}; {function}()"],
@@ -474,7 +474,7 @@ def test_session_start_uses_hook_store_spelling(
     if family == "codex":
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(preview.parent))
     expected = _entry_text(real, "session_start", family, {})
-    spelling = ".sidegraph" if family == "codex" else str(real)
+    spelling = str(real) if family == "claude" else ".sidegraph"
     assert f"store file(s) in {spelling} are not committed" in expected
     result = emulate_hook(
         "session_start",
@@ -487,6 +487,25 @@ def test_session_start_uses_hook_store_spelling(
     assert result.text.replace(str(preview.parent), "<repo>") == expected.replace(
         str(real.parent), "<repo>"
     )
+
+
+@pytest.mark.parametrize(("ambient", "emulated"), [("codex", "claude"), ("claude", "codex")])
+def test_emulated_hook_uses_its_own_host_family(tmp_path, monkeypatch, ambient, emulated):
+    from sidegraph.host.emulation import _hook_location
+
+    current = tmp_path / "current"
+    foreign = tmp_path / "foreign"
+    for project in (current, foreign):
+        (project / ".sidegraph").mkdir(parents=True)
+    monkeypatch.chdir(current)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(foreign))
+    monkeypatch.setenv("SIDEGRAPH_HOST", ambient)
+    monkeypatch.setenv("SIDEGRAPH_DIR", ".sidegraph")
+    expected = foreign if emulated == "claude" else current
+    location, root = _hook_location(expected / ".sidegraph", emulated)
+    assert Path(location.path).resolve() == expected / ".sidegraph"
+    assert Path(root).resolve() == expected
+    assert Path(location.base).resolve() == expected
 
 
 @pytest.mark.parametrize("event", ["session_start", "subagent_start"])

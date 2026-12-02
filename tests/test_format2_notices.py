@@ -31,7 +31,7 @@ from tests.store_format2_support import (
     put_shard_line,
     shard_name,
 )
-from tests.test_host_integrity import context, start
+from tests.test_host_integrity import assert_human_notice
 
 NOW = datetime.now(UTC)
 GUIDE = "docs/guides/migrating-to-0.17.md"
@@ -74,10 +74,10 @@ def with_one_file(tmp_path: Path, *, fmt: int) -> Path:
 def test_urgent_notice_on_unmigrated_store_with_records(tmp_path, surface):
     store = with_one_file(tmp_path, fmt=1)
     problem = notices(store, surface)["store-not-migrated"]
-    line = problem.line
-    assert line is not None
-    assert "sidegraph-migrate" in line and GUIDE in line and "sidegraph:compact" in line
-    assert problem.notice == line
+    assert problem.line is None
+    notice = problem.notice
+    assert notice is not None
+    assert "sidegraph-migrate" in notice and GUIDE in notice and "sidegraph:compact" in notice
     assert problem.severity == "degraded"
     assert problem.findings and GUIDE in problem.findings[0][1]
     assert "maintenance-due" not in ids_of(store, surface)
@@ -154,8 +154,8 @@ def test_soft_notice(tmp_path, low_threshold, trigger, surface):
     store = soft_store(tmp_path, trigger)
     problem = notices(store, surface)["maintenance-due"]
     assert problem.severity == "advisory"
-    assert problem.line is not None and "sidegraph-compact" in problem.line
-    assert problem.notice == problem.line
+    assert problem.line is None
+    assert problem.notice is not None and "sidegraph-compact" in problem.notice
     assert "store-not-migrated" not in ids_of(store, surface)
 
 
@@ -186,11 +186,14 @@ def test_undeletable_segment_does_not_trigger(tmp_path):
 # -- the surfaces -------------------------------------------------------------------------------
 
 
-def test_session_start_and_doctor_show_them(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_unmigrated_store_notice_is_user_only_and_doctor_reports_it(
+    tmp_path, monkeypatch, capsys, host
+):
     unmigrated = with_one_file(tmp_path / "old", fmt=1)
-    out = start(monkeypatch, capsys, unmigrated)
-    assert "sidegraph-migrate" in context(out) and GUIDE in context(out)
-    assert "sidegraph-migrate" in out["systemMessage"]
+    assert_human_notice(
+        monkeypatch, capsys, unmigrated, graph=None, host=host, marker="sidegraph-migrate"
+    )
     doctor_main(["--db", str(unmigrated)])
     printed = capsys.readouterr().out
     assert any(
@@ -198,10 +201,13 @@ def test_session_start_and_doctor_show_them(tmp_path, monkeypatch, capsys):
         for line in printed.splitlines()
     )
 
-    packed = soft_store(tmp_path / "new", "misplaced")
-    out = start(monkeypatch, capsys, packed)
-    assert "sidegraph-compact" in context(out)
-    assert "sidegraph-compact" in out["systemMessage"]
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_maintenance_notice_is_user_only_and_doctor_reports_it(tmp_path, monkeypatch, capsys, host):
+    packed = soft_store(tmp_path, "misplaced")
+    assert_human_notice(
+        monkeypatch, capsys, packed, graph=None, host=host, marker="sidegraph-compact"
+    )
     doctor_main(["--db", str(packed)])
     printed = capsys.readouterr().out
     assert any(line.startswith("maintenance-due  ") for line in printed.splitlines())
@@ -281,7 +287,7 @@ def test_urgent_notice_counts_initiatives(tmp_path):
 
 
 def test_guide_is_the_public_url(tmp_path):
-    line = notices(with_one_file(tmp_path, fmt=1))["store-not-migrated"].line
+    line = notices(with_one_file(tmp_path, fmt=1))["store-not-migrated"].notice
     assert (
         line is not None
         and f"https://github.com/SantyagoSeaman/sidegraph/blob/main/{GUIDE}" in line
@@ -301,8 +307,8 @@ def test_a_line_that_fails_the_model_check_keeps_its_segment(tmp_path):
     put_shard_line(store, "decision", c, decision_body(c), bucket="ff.shard")  # a stray: due
     # the detector itself, not the registry (which swallows an exception as "not run")
     problem = integrity._detect_maintenance_due(Inputs(store_dir=store, now=NOW))
-    assert problem is not None and problem.line is not None
-    assert "stray shard file" in problem.line and "archive segment" not in problem.line
+    assert problem is not None and problem.notice is not None
+    assert "stray shard file" in problem.notice and "archive segment" not in problem.notice
 
 
 def test_a_directory_named_like_a_segment_is_not_a_segment(tmp_path):
@@ -337,7 +343,7 @@ def test_check_files_count_toward_maintenance_due(tmp_path):
         put_check(store, check_body(f"C{i:05d}", a))
     problem = notices(store)["maintenance-due"]
     assert f"more than {integrity._MAINTENANCE_FILE_THRESHOLD} per-record files" in (
-        problem.line or ""
+        problem.notice or ""
     )
 
 

@@ -135,8 +135,8 @@ def await_marker(
             if current.head_records_marker:
                 quoted = f'"{store_dir}"' if os.name == "nt" else shlex.quote(str(store_dir))
                 raise StoreRequirementError(
-                    f"the store format marker {marker} is missing, but HEAD records it and "
-                    "no git command is writing it; restore it with: "
+                    "the store format marker is missing. HEAD records it and no git command "
+                    "is writing it.\nYou can restore it with: "
                     f"git -C {quoted} checkout HEAD -- format "
                     "(to remove the marker on purpose, commit the removal first)",
                     kind="missing",

@@ -179,7 +179,7 @@ def test_the_scan_found_the_manifests() -> None:
 
 def test_the_claude_mcp_entry_launches_the_pin() -> None:
     entry = _load(_MCP)["mcpServers"]["sidegraph"]
-    assert entry == {"command": "uvx", "args": _MCP_ARGS}
+    assert entry == {"command": "uvx", "args": _MCP_ARGS, "env": {"SIDEGRAPH_HOST": "claude"}}
 
 
 def test_every_claude_hook_command_launches_the_pin() -> None:
@@ -226,7 +226,8 @@ def test_every_grok_hook_command_launches_the_pin() -> None:
 
 
 def test_the_codex_mcp_entry_launches_the_pin() -> None:
-    assert _load(_CODEX_MCP) == {"sidegraph": {"command": "uvx", "args": _MCP_ARGS}}
+    entry = _load(_CODEX_MCP)["sidegraph"]
+    assert entry == {"command": "uvx", "args": _MCP_ARGS, "env": {"SIDEGRAPH_HOST": "codex"}}
 
 
 def test_every_codex_hook_command_launches_the_pin_in_posix_and_powershell() -> None:

@@ -207,6 +207,7 @@ def test_uncomputed_statuses_withhold_real_hook_delivery(
         assert store.get_meta(VOLATILE_STALE_KEY) == "1"
         store.close()
     monkeypatch.setenv("SIDEGRAPH_DIR", str(root))
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     payload = {
         "hook_event_name": event,
@@ -236,6 +237,7 @@ def test_a_rebuilt_index_delivers_to_a_real_read(tmp_path, monkeypatch, capsys):
     root, _reader, _entities, record = _synced_hot_pair(tmp_path)
     _reload_hot_pair(root, record)
     monkeypatch.setenv("SIDEGRAPH_DIR", str(root))
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     payload = {
         "hook_event_name": "PreToolUse",

@@ -155,9 +155,9 @@ The store default (`.sidegraph`) and any store path read from the env vars are r
 resolved against the process's **current working directory at the moment it starts** — plain
 `pathlib.Path` behavior, nothing Sidegraph-specific. The graph path follows its own rule, given
 further down this section. The CLI does no repo-root detection or upward search. The
-Claude Code hooks and the MCP server are the exception: the hooks anchor a relative result to
-`$CLAUDE_PROJECT_DIR` when it's set (see `resolve_store_location`'s `root` parameter), and both
-look a missing relative store up inside the repository, as described above.
+hooks and the MCP server are the exception: both look a missing relative store up inside the
+repository, as described above. When `SIDEGRAPH_HOST=claude`, hooks also anchor a relative
+result to `CLAUDE_PROJECT_DIR` when its exact value is an absolute path to an existing directory.
 
 This matters because the MCP server and the five hook programs are typically launched as subprocesses
 by Claude Code, and different launch mechanisms handle cwd differently:
@@ -175,9 +175,9 @@ by Claude Code, and different launch mechanisms handle cwd differently:
 If a hook or MCP server ever appears to be reading/writing an unexpected `.sidegraph/` or
 missing an expected `graphify-out/graph.json`, check the launching command's cwd handling
 first — this is the most common cause. When in doubt, set both env vars to absolute paths.
-The plugin's MCP launcher removes this guesswork: it passes `--repo-root`, which anchors the
-server to the project (`CLAUDE_PROJECT_DIR`, else the git top-level, else the cwd) before the
-relative paths are read.
+The plugin's MCP launcher passes `--repo-root`, which anchors the server before it reads the
+relative paths. The Claude Code launcher uses the same absolute-directory rule as the hooks.
+Otherwise the server uses the working directory's git top-level when available.
 
 The CLI commands that take a store and a `--graph` (`sidegraph-init`, `-ratify`, `-sync`,
 `-import`, `-domains bootstrap`, `-doctor`, `-stats`) and the MCP server treat the graph differently from the

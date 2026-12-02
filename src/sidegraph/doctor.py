@@ -92,6 +92,7 @@ STORE_GIT_DIRECTORY = "store-git-directory"
 STORE_UNCOMMITTED = "store-uncommitted"
 PLUGIN_OFF_IN_SUBDIRECTORIES = "plugin-off-in-subdirectories"
 REFRESH_HELPER_OUTDATED = "refresh-helper-outdated"
+REFRESH_HOOK_MISSING = "refresh-hook-missing"
 STORE_NOT_MIGRATED = "store-not-migrated"
 MAINTENANCE_DUE = "maintenance-due"
 DEPRECATED_AUTO_ACCEPT = "deprecated-auto-accept"
@@ -103,12 +104,19 @@ DOMAIN_NOT_CLOSED = "domain-not-closed"
 # session notice. ``maintenance-due`` is routine upkeep on a healthy packed store, so a CI
 # gate must not go red on it (owner decision, 2026-10-27). ``store-not-migrated`` still counts.
 # ``deprecated-auto-accept`` is a deprecation notice, not a store problem.
+# ``refresh-hook-missing`` is an optional per-clone choice.
 # ``superseded-no-live-successor`` can never clear (the restated record has no link to the old
 # one), so a gate that failed on it would fail forever.
 # ``domain-split`` reports a supported layout (one domain replaced by several live ones), so a
 # store that has one on purpose must not fail a gate.
 CHECK_EXEMPT_CODES = frozenset(
-    {MAINTENANCE_DUE, DEPRECATED_AUTO_ACCEPT, SUPERSEDED_WITHOUT_LIVE_SUCCESSOR, DOMAIN_SPLIT}
+    {
+        MAINTENANCE_DUE,
+        DEPRECATED_AUTO_ACCEPT,
+        SUPERSEDED_WITHOUT_LIVE_SUCCESSOR,
+        DOMAIN_SPLIT,
+        REFRESH_HOOK_MISSING,
+    }
 )
 
 # The registry's check id -> the finding code doctor prints. They differ where one check yields
@@ -126,6 +134,7 @@ _FINDING_CODE = {
     "store-uncommitted": STORE_UNCOMMITTED,
     "plugin-off-in-subdirectories": PLUGIN_OFF_IN_SUBDIRECTORIES,
     "refresh-helper-outdated": REFRESH_HELPER_OUTDATED,
+    "refresh-hook-missing": REFRESH_HOOK_MISSING,
     "store-not-migrated": STORE_NOT_MIGRATED,
     "maintenance-due": MAINTENANCE_DUE,
     "deprecated-auto-accept": DEPRECATED_AUTO_ACCEPT,

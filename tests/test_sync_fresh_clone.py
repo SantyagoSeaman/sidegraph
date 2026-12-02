@@ -181,6 +181,7 @@ def test_fresh_clone_keeps_a_file_qualified_ambiguous_anchor(tmp_path, monkeypat
 
     path = clone_root / "a.py"
     path.write_text("def dup():\n    pass\n\ndef dup():\n    pass\n")
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(clone_root))
     monkeypatch.setenv("SIDEGRAPH_DIR", str(clone_path))
     payload = {"cwd": str(clone_root), **_payload("Read", file_path=str(path))}

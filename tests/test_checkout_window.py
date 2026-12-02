@@ -14,6 +14,7 @@ import subprocess
 import pytest
 
 from sidegraph import checkout_window as cw
+from sidegraph.integrity import _first_line
 from sidegraph.store_layout import StoreRequirementError
 from tests.store_format2_support import commit_all, git, git_repo  # noqa: F401
 
@@ -78,6 +79,15 @@ def test_head_records_marker_and_no_lock_refuses(window):
     assert "checkout HEAD -- format" in str(caught.value)
     assert str(window.store) in str(caught.value)
     assert not window.marker.exists()
+
+
+def test_tracked_marker_reason_survives_headline_clipping(tmp_path, monkeypatch):
+    store = tmp_path / ("long-component-" * 15)
+    monkeypatch.setattr(cw, "_marker_size", lambda _marker: None)
+    with pytest.raises(StoreRequirementError) as caught:
+        cw.await_marker(store, view=lambda _store: cw.GitView(True, tmp_path / "index.lock"))
+    assert len(str(caught.value)) > 200
+    assert "HEAD records it" in _first_line(caught.value)
 
 
 def test_head_lacks_marker_and_no_lock_returns(window):

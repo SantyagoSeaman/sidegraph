@@ -8202,8 +8202,9 @@ def main(*, prepare: Callable[[FastMCP], None] | None = None) -> None:
             "The Sidegraph decision MCP server, speaking MCP over stdio. An MCP client\n"
             "starts it, not you. Configuration is by environment variable; see\n"
             "docs/reference/configuration.md.\n"
-            "--repo-root  start in the project root: $CLAUDE_PROJECT_DIR when it is a\n"
-            "             directory, else the git top-level of the current directory.\n"
+            "--repo-root  start in the project root: on Claude Code, use $CLAUDE_PROJECT_DIR\n"
+            "             if it is an absolute path to an existing directory. Otherwise use\n"
+            "             the git top-level.\n"
             "             The plugin manifests pass it; other launches keep their directory.\n"
         )
         raise SystemExit(0)

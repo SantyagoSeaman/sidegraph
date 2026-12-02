@@ -233,6 +233,7 @@ def test_t3_a_store_with_no_index_prints_an_empty_object_and_creates_nothing(
     root = tmp_path / "bare"
     (root / "src").mkdir(parents=True)
     (root / "src/a.py").write_text("x = 1\n")
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
     monkeypatch.setenv("SIDEGRAPH_DIR", str(root / ".sidegraph"))
     payload = _payload("Agent", prompt="Fix src/a.py.")

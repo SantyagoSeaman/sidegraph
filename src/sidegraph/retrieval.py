@@ -101,7 +101,7 @@ class Seed:
 
 # Standing supersede hint (design D4) — one FIXED line, appended by `TaskContext.render`
 # (never charged through `rank_decisions`'s `add_line`: `render` has no budget object to
-# charge against — see `render`'s own docstring for why, and `STANDING_SEARCH_INSTRUCTION`
+# charge against — see `render`'s own docstring for why, and `SESSION_START_INSTRUCTION`
 # for the precedent of a standing instruction living outside a budgeted renderer). Declared
 # a fixed-cost exception, like a section header, rather than mechanically impossible to
 # charge — see design §3.
@@ -358,9 +358,8 @@ class SeedResolution:
     unresolved: bool = False
     file_bound_entity_ids: frozenset[str] = frozenset()
     ordinary_seed_entity_ids: frozenset[str] = frozenset()
-    # The seed entities a name seed reached (``entities=[{name, file_path}]``): the symbols
-    # the caller named. A file seed names no symbol, and neither does a name with no file
-    # that the graph holds more than once.
+    # The seed entities a qualified or graph-unique name reached, including a whole-file
+    # entity reached by name. Path-only seeds and graph-ambiguous bare names add nothing here.
     named_entity_ids: frozenset[str] = frozenset()
     # The seed entities that are a named file as a whole. An entity reaches the file
     # only through the file's own graph node (``engine.reader.is_file_node``): the
@@ -401,8 +400,8 @@ def resolve_seeds(
     lookup = descriptor_lookup or store.descriptor_lookup()
     nodes: list[NodeRef] = []
     matched: set[tuple[str | None, str | None]] = set()
-    # The name seeds that name a symbol: one that carries a file, or one the graph resolves
-    # to exactly one node. `named_nodes` are the nodes such a seed resolved to.
+    # Name seeds that carry a path or resolve to exactly one graph node. `named_nodes` are
+    # the nodes these seeds reached.
     naming: set[tuple[str | None, str | None]] = {
         (s.name, s.file_path)
         for s in seeds
@@ -444,6 +443,7 @@ def resolve_seeds(
     entities: list[Entity] = []
     seen_ents: set[str] = set()
     named: set[str] = set()
+    whole_file: set[str] = set()
 
     def add(e: Entity | None) -> None:
         if e is not None and e.entity_id not in seen_ents:
@@ -461,12 +461,15 @@ def resolve_seeds(
                 matched.add((s.name, s.file_path))
                 if (s.name, s.file_path) in naming:
                     named.add(entity.entity_id)
+                if reader is not None and entity.last_seen_node_id is not None:
+                    node = reader.get_node(entity.last_seen_node_id)
+                    if node is not None and is_file_node(node):
+                        whole_file.add(entity.entity_id)
     # A resolved node reaches its entities through the engine mapping the write path and sync
     # keep (`last_seen_node_id`), looked up in one map built once per call. The node's own
     # label still gets its descriptor lookup beside it: an entity that was never mapped (no
     # `last_seen_node_id` yet) or whose carrier adopted a path-less name is found only that way.
     by_node = None
-    whole_file: set[str] = set()
     if nodes:
         by_node = (
             _entities_by_node(store, lookup.concrete_entities)
@@ -906,10 +909,11 @@ def rank_decisions(
 
     The leading records go first: their mistake lines, then their ADR lines, placed without
     evidence. In a call that names a symbol they are the records bound to a named symbol
-    (``named_entity_ids``). In a call that names no symbol they are the records of the named
-    files as a whole: bound to a file's own graph node (``whole_file_entity_ids``) and to no
-    other seed entity. Everything after that is the order described below. The evidence of a
-    leading ADR is inserted after phase 2 of bucket A, never earlier.
+    (``named_entity_ids`` excluding whole-file entities). In a call that names no symbol they
+    are the records of the named files as a whole: bound to a file's own graph node
+    (``whole_file_entity_ids``) and to no other seed entity. Everything after that is the order
+    described below. The evidence of a leading ADR is inserted after phase 2 of bucket A,
+    never earlier.
     # see design/superpowers/specs/2026-11-12-task-context-named-symbol-first-design.md (D1-D5)
     # see design/superpowers/specs/2026-11-14-task-context-files-only-design.md (D2-D4)
 
@@ -1250,11 +1254,12 @@ def rank_decisions(
     # to another symbol is still one of them). A call that names no symbol: the records of the
     # named files as a whole, bound to a file's own node and to no other seed entity. A call
     # with neither places nothing here.
-    if named_entity_ids:
+    named_symbol_ids = named_entity_ids - whole_file_entity_ids
+    if named_symbol_ids:
         leading_ids = {
             d.id
             for e in seed_entities
-            if e.entity_id in named_entity_ids
+            if e.entity_id in named_symbol_ids
             for d in seed_accepted[e.entity_id]
         }
     else:
@@ -1731,8 +1736,9 @@ def _plain_prose(text: str) -> str:
 
 
 def render_sections(sections: Sequence[MapSection]) -> str:
-    """The SessionStart map text for ``sections``: the guard line, the title, then each section
-    that has entries, one line per entry."""
+    """Render populated sections below the guard and title, or return an empty string."""
+    if not any(section.entries for section in sections):
+        return ""
     lines = [MEMORY_GUARD_LINE, "# Sidegraph — project memory", ""]
     for section in sections:
         if section.entries:
@@ -1754,7 +1760,7 @@ def top_tier_sections(
     mistakes. Proposed records are kept in a final unratified section. Computed on demand;
     degrades without a reader.
 
-    The standing instruction (``host.hooks.STANDING_SEARCH_INSTRUCTION``) is NOT part of this
+    The standing instruction (``host.hooks.SESSION_START_INSTRUCTION``) is NOT part of this
     output — it's prepended once, at the hook-assembly level, by
     ``host.hooks.session_start`` (ahead of whichever of this function or ``render_toc``
     produced the rest of the text), so this renderer stays a pure content formatter.
@@ -1950,7 +1956,7 @@ def global_mistakes_from(decisions: Iterable[Decision]) -> dict[str, list[str]]:
 
 
 def render_toc(cache: dict) -> str:
-    """Render the cached global sections as a session map starting with its data guard.
+    """Render the cached global sections with a data guard when there are entries.
 
     Like ``top_tier_map``, this does NOT include the standing "use get_task_context before
     searching" instruction — ``host.hooks.session_start`` prepends that once, at the

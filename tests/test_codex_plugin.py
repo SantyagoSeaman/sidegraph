@@ -137,6 +137,7 @@ def test_codex_mcp_config_public_twin_uses_uvx_not_uv_run() -> None:
                 "sidegraph-mcp",
                 "--repo-root",
             ],
+            "env": {"SIDEGRAPH_HOST": "codex"},
         }
 
     if _MCP_PUBLIC.is_file():
@@ -150,6 +151,7 @@ def test_codex_mcp_config_public_twin_uses_uvx_not_uv_run() -> None:
     for entry in (base, *([_load_json(_MCP_PUBLIC)["sidegraph"]] if _MCP_PUBLIC.is_file() else [])):
         assert entry["command"] in ("uv", "uvx") and "sh" not in (entry["command"], *entry["args"])
         assert "cwd" not in entry
+        assert entry["env"]["SIDEGRAPH_HOST"] == "codex"
 
 
 def test_codex_hooks_config_parses() -> None:

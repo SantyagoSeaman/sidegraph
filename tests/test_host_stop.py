@@ -817,6 +817,7 @@ def test_stop_hook_opens_store_under_claude_project_dir_for_relative_path(
     project_dir = tmp_path / "project"
     project_dir.mkdir()
     _existing_store(project_dir / "s.db")
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project_dir))
     monkeypatch.setenv("SIDEGRAPH_DIR", "s.db")
     transcript = _substantial(tmp_path)

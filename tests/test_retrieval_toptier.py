@@ -44,8 +44,7 @@ def test_top_tier_map_lists_communities_and_global_mistakes(tmp_path):
 def test_top_tier_map_degrades_without_reader(tmp_path):
     s = Store(tmp_path / "t.db")
     text = top_tier_map(s, None)
-    assert "# Sidegraph — project memory" in text  # still emits the header + is a str
-    assert "Communities" not in text  # no reader -> no community section
+    assert text == ""
 
 
 def test_top_tier_map_tags_unratified_global_mistakes(tmp_path):

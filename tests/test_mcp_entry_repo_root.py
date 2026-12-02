@@ -35,6 +35,7 @@ def seen(monkeypatch):
 
     monkeypatch.setattr(server, "main", fake_main)
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.delenv(VAR, raising=False)
     return record
 
@@ -59,14 +60,18 @@ def test_the_git_top_level_applies_from_a_subdirectory(tmp_path, monkeypatch, se
     assert seen["cwd"] == repo.resolve()
 
 
-def test_claude_project_dir_wins_over_the_git_top_level(tmp_path, monkeypatch, seen):
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_only_claude_uses_the_project_variable_over_the_git_top_level(
+    tmp_path, monkeypatch, seen, host
+):
     repo = _git_repo(tmp_path / "repo")
     project = tmp_path / "project"
     project.mkdir()
     monkeypatch.chdir(repo)
+    monkeypatch.setenv("SIDEGRAPH_HOST", host)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
     _launch(monkeypatch, "--repo-root")
-    assert seen["cwd"] == project.resolve()
+    assert seen["cwd"] == (project if host == "claude" else repo).resolve()
 
 
 @pytest.mark.parametrize("value", ["", "   ", "MISSING"])

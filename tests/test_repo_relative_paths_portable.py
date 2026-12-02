@@ -90,6 +90,7 @@ def test_pretool_read_with_a_native_absolute_path_delivers_the_record(
     project = Project(root)
     try:
         project.anchored("src/sample.py")
+        monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
         monkeypatch.setenv("SIDEGRAPH_DIR", str(project.store_dir))
         payload = {

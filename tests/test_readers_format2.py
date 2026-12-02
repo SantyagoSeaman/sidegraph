@@ -102,6 +102,7 @@ def world(git_repo: Path) -> World:
 
 
 def _pretool(world: World, monkeypatch, capsys, rel: str, session: str) -> str:
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(world.repo))
     monkeypatch.setenv("SIDEGRAPH_DIR", str(world.store_dir))
     payload = {"cwd": str(world.repo), **_payload("Read", session, file_path=str(world.repo / rel))}

@@ -972,6 +972,9 @@ def test_healthy_fresh_graph_and_computed_index_need_no_graph_advice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project, store = _sandbox(tmp_path, monkeypatch)
+    subprocess.run(
+        ["git", "config", "--local", "sidegraph.graphRefresh", "false"], cwd=project, check=True
+    )
     identity = ["-c", "user.name=Health Check Fixture", "-c", "user.email=fixture@example.test"]
     subprocess.run(["git", *identity, "commit", "-qm", "healthy baseline"], cwd=project, check=True)
     built_at = subprocess.run(

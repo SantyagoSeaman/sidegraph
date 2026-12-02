@@ -67,6 +67,7 @@ def _counts(root: Path) -> tuple[int, int, int]:
 def _read(tmp_path: Path, monkeypatch, capsys, name: str, session: str) -> dict:
     """The real PreToolUse entry point on a Read of ``name``."""
     monkeypatch.setenv("SIDEGRAPH_DIR", str(tmp_path / ".sidegraph"))
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     payload = {
         "hook_event_name": "PreToolUse",

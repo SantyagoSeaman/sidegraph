@@ -23,13 +23,14 @@ def project(tmp_path):
     p.close()
 
 
-def _shared(project, *, proposed=False):
+def _shared(project, *, proposed=False, rejected=None):
     status = "proposed" if proposed else "accepted"
     decision = project.record(
         "pkg/a.py",
         "Synthetic retry constraint",
         status=status,
         choice="Keep the measured retry budget. Never generalize beyond this fixture.",
+        rejected=rejected,
     )
     project.file("pkg/b.py")
     a = project.store.resolve_descriptor("Sym1", "pkg/a.py")
@@ -63,6 +64,24 @@ def _bash(monkeypatch, capsys, project, **kw):
     return _text(
         _run(monkeypatch, capsys, project, _payload("Bash", command="cat pkg/a.py pkg/b.py", **kw))
     )
+
+
+def test_shared_rejection_is_in_the_first_file_gist_and_omitted_from_briefs(
+    project, monkeypatch, capsys
+):
+    decision, fact = _shared(project, proposed=True, rejected="Avoid unbounded retries.")
+    record_id = decision.decision["id"]
+    text = _bash(monkeypatch, capsys, project)
+    assert text.count(f" (rejected: Avoid unbounded retries.) (id {record_id})") == 1
+    assert f"- [gotcha] See above [unratified] (id {record_id})" in text
+    assert hooks._record_line(fact) in text
+    assert _run(monkeypatch, capsys, project, _payload("Edit", file_path="pkg/a.py")) == {}
+
+    prompt = "Inspect pkg/a.py and pkg/b.py."
+    out, _ = _agent(monkeypatch, capsys, project, prompt)
+    brief = _block(out, prompt)
+    assert hooks._record_line(decision) in brief
+    assert "Avoid unbounded retries." not in brief
 
 
 @pytest.mark.parametrize("surface", ["read", "brief"])

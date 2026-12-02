@@ -3,11 +3,14 @@
     "command": "uvx",
     "args": [
       "--from",
-      "sidegraph==0.36.1",
+      "sidegraph==0.37.0",
       "--python",
       "3.13",
       "sidegraph-mcp",
       "--repo-root"
-    ]
+    ],
+    "env": {
+      "SIDEGRAPH_HOST": "codex"
+    }
   }
 }

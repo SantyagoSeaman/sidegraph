@@ -64,6 +64,21 @@ def test_session_start_emits_additional_context(tmp_path, monkeypatch, capsys):
     ctx = out["hookSpecificOutput"]["additionalContext"]
     assert out["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert "get_task_context" in ctx
+    assert ctx.split(f"\n\n{hooks.version_line()}", 1)[0] == (
+        "Sidegraph is a plugin that keeps this project's decision graph: decisions, rejected "
+        "alternatives and gotchas, anchored to the code and shared by sessions and agents. "
+        "Use it to learn why things are the way they are before you change them, and to record "
+        "what you learn.\n"
+        "Read: Before you search or read files to answer a question about this project or to "
+        'plan a change, call retrieve_decisions(query="…") with a few words that name the topic. '
+        "For files or symbols you are about to change, call get_task_context(files=[…]) with "
+        'repo-relative paths, or get_task_context(entities=[{"name": "…"}]) when you know a '
+        "symbol's name and not its file; there is no need to search for the path first. "
+        "Before a non-trivial change, run the sidegraph check-plan skill if it is available.\n"
+        "Record: call propose_decisions for a choice you made, an approach you abandoned or a "
+        "trap you found; call supersede_decision when a record became false.\n"
+        "If a tool is listed only by name, load it first."
+    )
 
 
 def test_session_start_never_raises(tmp_path, monkeypatch, capsys):
@@ -95,6 +110,7 @@ def test_session_start_relative_store_anchors_to_claude_project_dir_and_graph_fo
     (project_dir / "sub").mkdir(parents=True)
     shutil.copy(FIXTURE, project_dir / "sub" / "graph.json")
     _existing_store(project_dir / "sub" / "s.db")
+    monkeypatch.setenv("SIDEGRAPH_HOST", "claude")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project_dir))
     monkeypatch.setenv("SIDEGRAPH_DIR", "sub/s.db")
     monkeypatch.setenv("SIDEGRAPH_GRAPH", "graph.json")
@@ -238,7 +254,7 @@ def test_session_start_instruction_names_the_call_for_a_symbol_with_no_known_fil
     needs no path, in the sentence about the files and symbols about to change, and says
     there is no need to search for the path first. The tool's own description says the same
     about ``file_path``."""
-    text = " ".join(hooks.STANDING_SEARCH_INSTRUCTION.split())
+    text = " ".join(hooks.SESSION_START_INSTRUCTION.split())
     assert 'get_task_context(entities=[{"name": "…"}])' in text
     assert "when you know a symbol's name and not its file" in text
     assert "there is no need to search for the path first" in text
@@ -256,10 +272,10 @@ def test_session_start_instruction_orders_retrieve_decisions_before_the_search()
     question or a plan, fifteen of eighteen did. So the instruction orders that call before
     the search for a question or a plan, and keeps ``get_task_context`` for the files and
     symbols about to change, which a question does not name."""
-    text = " ".join(hooks.STANDING_SEARCH_INSTRUCTION.split())
-    assert text.startswith(
-        "Before you search or read files to answer a question about this project or to plan a "
-        'change, call retrieve_decisions(query="…")'
+    text = " ".join(hooks.SESSION_START_INSTRUCTION.split())
+    assert (
+        "Read: Before you search or read files to answer a question about this project or to "
+        'plan a change, call retrieve_decisions(query="…")' in text
     )
     assert text.index("retrieve_decisions(query=") < text.index("get_task_context(")
     assert "For files or symbols you are about to change, call get_task_context(files=[…])" in text
@@ -268,8 +284,9 @@ def test_session_start_instruction_orders_retrieve_decisions_before_the_search()
     assert "When you need to find or understand" not in text
 
 
-def test_session_start_does_not_build_the_whole_toc_to_read_the_unratified_list(
-    tmp_path, monkeypatch, capsys
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_session_start_omits_empty_cached_map_without_rebuilding_toc(
+    tmp_path, monkeypatch, capsys, host
 ):
     """``build_toc`` walks every domain; SessionStart only needs its ``unratified`` section,
     which is a few global-mistake lines. Reading it through the full build made every session
@@ -278,6 +295,7 @@ def test_session_start_does_not_build_the_whole_toc_to_read_the_unratified_list(
     from sidegraph.retrieval import TOC_CACHE_KEY
     from sidegraph.schema import Domain, Provenance
     from sidegraph.store import Store
+    from sidegraph.store_layout import MEMORY_GUARD_LINE
     from tests.store_record_support import _decision
 
     db = tmp_path / "s.db"
@@ -320,21 +338,25 @@ def test_session_start_does_not_build_the_whole_toc_to_read_the_unratified_list(
     monkeypatch.setattr(retrieval, "build_toc", spy)
     monkeypatch.setenv("SIDEGRAPH_DB", str(db))
     monkeypatch.setenv("SIDEGRAPH_GRAPH", str(tmp_path / "no-graph.json"))  # reader=None
-    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    monkeypatch.setenv("SIDEGRAPH_HOST", host)
+    event_key = "hook_event_name" if host == "codex" else "hookEventName"
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({event_key: "SessionStart"})))
     hooks.session_start()
 
     ctx = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
-    assert "# Sidegraph — project memory" in ctx
+    assert ctx.startswith(f"{hooks.SESSION_START_INSTRUCTION}\n\n{hooks.version_line()}")
+    assert "# Sidegraph — project memory" not in ctx
+    assert MEMORY_GUARD_LINE not in ctx
     assert "Record settlement policy" not in ctx
     assert calls == []
 
 
 def test_session_start_standing_instruction_precedes_cached_map(tmp_path, monkeypatch, capsys):
-    """F2: the standing "use get_task_context before searching" instruction must be at the
-    very top of the injected context, ahead of the cached map."""
+    """The introduction leads the injected context, ahead of the cached map."""
     from sidegraph.retrieval import TOC_CACHE_KEY
-    from sidegraph.schema import Domain, Provenance
+    from sidegraph.schema import DecisionKind, Domain, Provenance, Scope
     from sidegraph.store import Store
+    from tests.store_record_support import _decision
 
     db = tmp_path / "s.db"
     store = Store(db)
@@ -347,6 +369,9 @@ def test_session_start_standing_instruction_precedes_cached_map(tmp_path, monkey
         )
     )
     store.ratify_domains(accept=[d.domain_id])
+    store.add_decision(
+        _decision("Do not retry settled payments", kind=DecisionKind.GOTCHA, scope=Scope.GLOBAL)
+    )
     store.set_meta(
         TOC_CACHE_KEY,
         json.dumps(
@@ -372,21 +397,21 @@ def test_session_start_standing_instruction_precedes_cached_map(tmp_path, monkey
     hooks.session_start()
     out = json.loads(capsys.readouterr().out)
     ctx = out["hookSpecificOutput"]["additionalContext"]
-    assert ctx.startswith(hooks.STANDING_SEARCH_INSTRUCTION)
-    assert ctx.index(hooks.STANDING_SEARCH_INSTRUCTION) < ctx.index("# Sidegraph — project memory")
+    assert ctx.startswith(hooks.SESSION_START_INSTRUCTION)
+    assert ctx.index(hooks.SESSION_START_INSTRUCTION) < ctx.index("# Sidegraph — project memory")
+    assert "Do not retry settled payments" in ctx
 
 
 def test_session_start_standing_instruction_precedes_fallback_map(tmp_path, monkeypatch, capsys):
-    """F2: the same standing instruction must also lead the legacy community-listing
-    fallback (zero-domain case), not just the real domain TOC."""
+    """The introduction also leads the community fallback when there are no domains."""
     monkeypatch.setenv("SIDEGRAPH_DB", str(tmp_path / "s.db"))
     monkeypatch.setenv("SIDEGRAPH_GRAPH", str(FIXTURE))
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     hooks.session_start()
     out = json.loads(capsys.readouterr().out)
     ctx = out["hookSpecificOutput"]["additionalContext"]
-    assert ctx.startswith(hooks.STANDING_SEARCH_INSTRUCTION)
-    assert ctx.index(hooks.STANDING_SEARCH_INSTRUCTION) < ctx.index("## Communities")
+    assert ctx.startswith(hooks.SESSION_START_INSTRUCTION)
+    assert ctx.index(hooks.SESSION_START_INSTRUCTION) < ctx.index("## Communities")
 
 
 def test_session_start_falls_back_to_legacy_map_when_cache_has_no_domains(
