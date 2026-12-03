@@ -7,6 +7,16 @@ interfaces, exactly, and what each one promises: [`docs/reference/stability.md`]
 
 ## [Unreleased]
 
+## [0.38.0] — 2026-12-03
+
+### Changed (Contract change)
+
+- When legacy matching finds no full match, `retrieve_decisions` can append up to
+  six leads marked `"match": "ranked"` in the existing `decisions` and `facts`
+  arrays. Counts, omissions and hints describe the legacy answer. Read both
+  arrays when present, even if `returned` is zero, and use each ranked row's
+  `compact` flag. Portal search still uses legacy matching.
+
 ## [0.37.0] — 2026-12-02
 
 ### Added
@@ -3690,7 +3700,8 @@ First public release.
   not claim that task-aware delivery causes better engineering outcomes or beats a baseline;
   that would need a controlled campaign that has not been run.
 
-[Unreleased]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.35.0...v0.36.0

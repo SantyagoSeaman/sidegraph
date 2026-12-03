@@ -127,12 +127,14 @@ def _txn_statement_callers(source: str, class_name: str = "Store") -> dict[str, 
 
 # Where a transaction may be opened or ended by SQL text: the writer scope, the reload, and the
 # read snapshots of ``bindings_for_entity_group`` and ``anchor_names`` (read-only,
-# BEGIN DEFERRED ... COMMIT).
+# BEGIN DEFERRED ... COMMIT). The lexical snapshot pins the generation and its inputs together
+# and closes only the snapshot it opened, through the connection's rollback method.
 _TXN_STATEMENT_ALLOWED = {
     "_mutation": {"BEGIN"},
     "_reload_index_from_canonical": {"BEGIN"},
     "bindings_for_entity_group": {"BEGIN", "COMMIT"},
     "anchor_names": {"BEGIN", "COMMIT"},
+    "lexical_read_snapshot": {"BEGIN"},
 }
 
 
@@ -656,11 +658,16 @@ def _case_release_operation(store: Store) -> tuple[str, object]:
     return "DELETE FROM portal_operations", lambda: store.release_operation("key")
 
 
+def _case_ensure_lexical_generation(store: Store) -> tuple[str, object]:
+    return "CREATE TRIGGER IF NOT EXISTS lexical_generation_", store.ensure_lexical_generation
+
+
 # name -> (store) -> (sql_marker, zero-arg thunk to invoke under the marker patch). Setup
 # (creating any prerequisite decision/entity/domain) always happens BEFORE the caller installs
 # the patch, over the real connection -- only the returned thunk is meant to run under it.
 _ROLLBACK_CASES = {
     "add_decision": _case_add_decision,
+    "ensure_lexical_generation": _case_ensure_lexical_generation,
     "close_superseded_predecessor": _case_close_superseded_predecessor,
     "retire": _case_retire,
     "record_drift_check": _case_record_drift_check,
@@ -706,7 +713,9 @@ _ROLLBACK_CASES = {
 }
 
 
-@pytest.mark.parametrize("method_name", sorted(_write_api_methods() - {"ratify_domains"}))
+@pytest.mark.parametrize(
+    "method_name", sorted((_write_api_methods() | _ROLLBACK_CASES.keys()) - {"ratify_domains"})
+)
 def test_every_write_method_rolls_back_on_failure(tmp_path, method_name):
     """Every method the mechanical scan calls part of the write API (`_write_api_methods`)
     must roll back on a mid-operation failure -- the behavioral counterpart to the syntactic
@@ -732,6 +741,13 @@ def test_every_write_method_rolls_back_on_failure(tmp_path, method_name):
         with pytest.raises(RuntimeError):
             thunk()
     assert store._conn.in_transaction is False, method_name
+    if method_name == "ensure_lexical_generation":
+        assert failure.fired
+        assert store.get_meta("lexical_generation") is None
+        assert not store._conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'trigger' "
+            "AND name GLOB 'lexical_generation_*'"
+        ).fetchall()
     if method_name == "clear_volatile_stale":
         assert store.get_meta(VOLATILE_STALE_KEY) == "1"
     if method_name == "add_binding":

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import itertools
 import json
 import os
 import posixpath
@@ -20,13 +21,14 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from pathlib import Path, PurePosixPath
-from types import EllipsisType
+from types import EllipsisType, MappingProxyType
 from typing import Annotated, Literal, cast, get_args
 
 import anyio.to_thread
@@ -99,6 +101,16 @@ from .engine.reader import GraphifyReader, ReaderCache, open_borrowed_reader
 from .freshness import staleness_phrase
 from .githooks import GRAPH_REBUILD
 from .input_limits import MAX_DRAFTS, InputLimitError, preflight_direct, preflight_drafts
+from .lexical import (
+    Evidence,
+    LexicalIndex,
+    Query,
+    RecordKey,
+    SearchDocument,
+    analyse_query,
+    literal_component_words,
+)
+from .lexical_generation import LexicalStamp
 from .retrieval import (
     _STANDING_SUPERSEDE_HINT,
     MEMORY_GUARD_LINE,
@@ -3305,6 +3317,279 @@ def match_query(
     return match
 
 
+_RANKED_BODY_RATIO = 0.85
+_RANKED_ROW_CAP = 6
+_lexical_caches: weakref.WeakKeyDictionary[Store, dict[bool, tuple[LexicalStamp, LexicalIndex]]] = (
+    weakref.WeakKeyDictionary()
+)
+_lexical_caches_lock = threading.Lock()
+
+
+def _lexical_inputs(
+    store: Store, *, include_facts: bool, stamp: LexicalStamp | None
+) -> LexicalIndex | tuple[SearchDocument, ...]:
+    """Collect immutable scoring inputs from the caller's verified read snapshot."""
+    if stamp is not None:
+        with _lexical_caches_lock:
+            cache = _lexical_caches.get(store)
+            entry = cache.get(include_facts) if cache is not None else None
+        if entry and entry[0] == stamp:
+            return entry[1]
+    decisions = _retrieve_decisions_impl(store, include_superseded=True, all_proposals=True)
+    facts = (
+        _list_facts_impl(store, include_superseded=True, all_proposals=True)
+        if include_facts
+        else []
+    )
+    anchors = store.anchor_names()
+    return tuple(
+        SearchDocument(
+            _record_key(row),
+            MappingProxyType(
+                {
+                    field: row[field]
+                    for field in (_FACT_SEARCHED_FIELDS if _is_fact_row(row) else _SEARCHED_FIELDS)
+                    if isinstance(row.get(field), str)
+                }
+            ),
+            anchors.get(row["id"], ()),
+        )
+        for row in itertools.chain(decisions, facts)
+    )
+
+
+def _record_key(row: dict) -> RecordKey:
+    return ("fact" if _is_fact_row(row) else "decision", row["id"])
+
+
+def _rank_bands(rows: list[dict], evidence: dict[RecordKey, Evidence]) -> Iterable[dict]:
+    ordered = sorted(rows, key=lambda row: evidence[_record_key(row)].score, reverse=True)
+    start = 0
+    while start < len(ordered):
+        floor = 0.9 * evidence[_record_key(ordered[start])].score
+        end = start + 1
+        while end < len(ordered) and evidence[_record_key(ordered[end])].score >= floor:
+            end += 1
+        band = sorted(ordered[start:end], key=_newest_first, reverse=True)
+        band.sort(
+            key=lambda row: _MISTAKE_RANK.get(row.get("kind", ""), 3 if _is_fact_row(row) else 2)
+        )
+        yield from band
+        start = end
+
+
+def _ranked_query(
+    query: Query,
+    candidates: list[dict],
+    index: LexicalIndex,
+    *,
+    include_provenance: bool,
+    sent: frozenset[str],
+) -> Iterable[dict]:
+    evidence = index.evidence(query)
+    need = min(2, len(query.terms))
+    literal = query.route == "literal" and any(
+        hit.literal for row in candidates if (hit := evidence.get(_record_key(row))) is not None
+    )
+
+    component_words = literal_component_words(query.text) if query.route == "literal" else ()
+    component_phrase = f" {' '.join(component_words)} "
+
+    def holds(value: object) -> bool:
+        return isinstance(value, str) and (
+            component_phrase in f" {' '.join(literal_component_words(value))} "
+        )
+
+    def exact_hit(row: dict) -> bool:
+        hit = evidence.get(_record_key(row))
+        return bool(hit and hit.exact and (query.route != "literal" or hit.literal))
+
+    def qualifies(row: dict) -> bool:
+        key = _record_key(row)
+        hit = evidence.get(key)
+        if hit is None:
+            return False
+        if literal:
+            return hit.literal
+        if exact_hit(row):
+            return True
+        if not need or len(hit.terms) < need:
+            return False
+        if query.route != "literal":
+            return True
+        # A split identifier can match the same phrase in prose or an anchor. Its words
+        # scattered across unrelated text do not establish that the identifier exists.
+        if len(component_words) < 2:
+            return False
+        fields = _FACT_SEARCHED_FIELDS if _is_fact_row(row) else _SEARCHED_FIELDS
+        own = any(holds(row.get(field)) for field in fields)
+        anchors = () if own else tuple(alias for alias in index.anchor_aliases(key) if holds(alias))
+        if not (own or anchors):
+            return False
+        evidence[key] = dataclasses.replace(hit, anchors=anchors)
+        return True
+
+    current = [row for row in candidates if qualifies(row)]
+    exact = [row for row in current if exact_hit(row)]
+    settled_exact = any(row["status"] != "proposed" for row in exact)
+
+    def score(row: dict) -> float:
+        return evidence[_record_key(row)].score
+
+    def matched_anchors(row: dict) -> tuple[str, ...]:
+        return evidence[_record_key(row)].anchors
+
+    exact_only = bool(exact) and (
+        settled_exact or not any(row["status"] != "proposed" for row in current)
+    )
+    if exact_only:
+        current = exact
+    ordered: list[dict] = []
+    reference = 0.0
+    for proposed in (False, True):
+        group = [row for row in current if (row["status"] == "proposed") == proposed]
+        if not group:
+            continue
+        if not ordered:
+            reference = max(map(score, group))
+        for exact_section in (True, False):
+            section = [row for row in group if exact_hit(row) == exact_section]
+
+            def tier(row: dict) -> tuple[bool, bool]:
+                return bool(matched_anchors(row)), _is_fact_row(row)
+
+            tiers: dict[tuple[bool, bool], list[dict]] = {}
+            for row in section:
+                tiers.setdefault(tier(row), []).append(row)
+            for kind in sorted(tiers):
+                ordered.extend(_rank_bands(tiers[kind], evidence))
+    if not exact_only and not literal:
+        ordered = [row for row in ordered if score(row) >= 0.55 * reference]
+    body_count = (
+        2 if len(ordered) > 1 and score(ordered[1]) >= _RANKED_BODY_RATIO * reference else 1
+    )
+    for position, row in enumerate(ordered):
+        anchors = matched_anchors(row)
+        sent_earlier = not _is_fact_row(row) and row["status"] != "proposed" and row["id"] in sent
+        compact = sent_earlier or (not exact_only and position >= body_count)
+        body = _compact_ranked_row(row) if compact else row
+        if sent_earlier:
+            body["sent_earlier"] = True
+        if not include_provenance:
+            body = {k: v for k, v in body.items() if k != "provenance"}
+        if anchors:
+            body = {"matched_anchors": list(anchors)} | body
+        yield body
+
+
+def _compact_ranked_row(row: dict) -> dict:
+    if not _is_fact_row(row):
+        return {"compact": True} | _compact(row)
+    compact = {
+        "compact": True,
+        "id": row["id"],
+        "status": row["status"],
+        "statement": _clipped(row["statement"], _PARTIAL_FACT_CHARS),
+    }
+    if row.get("expired"):
+        compact["expired"] = True
+    return compact
+
+
+def _listing_array_ends(text: str) -> dict[str, tuple[int, bool]]:
+    """Find the closing bracket and occupancy of each existing top-level listing array."""
+    decode = json.JSONDecoder().raw_decode
+
+    def skip_space(position: int) -> int:
+        return len(text) - len(text[position:].lstrip())
+
+    ends: dict[str, tuple[int, bool]] = {}
+    at = skip_space(skip_space(0) + 1)
+    while text[at] != "}":
+        field, at = decode(text, at)
+        value, at = decode(text, skip_space(skip_space(at) + 1))
+        if field in ("decisions", "facts"):
+            ends[field] = at - 1, bool(value)
+        at = skip_space(at)
+        if text[at] == ",":
+            at = skip_space(at + 1)
+    return ends
+
+
+def _append_ranked_rows(
+    text: str,
+    store: Store,
+    query: str,
+    candidates: list[dict],
+    main: QueryMatch,
+    *,
+    candidate_version: tuple[int, int],
+    slots: int,
+    budget: int,
+    include_facts: bool,
+    include_provenance: bool,
+    sent: frozenset[str],
+) -> str:
+    """Publish a complete ranked addition or keep the original legacy wire."""
+    for use_cache in (True, False):
+        retry = use_cache
+        try:
+            parsed = analyse_query(query)
+            if not parsed.primary_key:
+                return text
+            with store.lexical_read_snapshot(candidate_version, use_cache=use_cache) as snapshot:
+                stamp, candidate_version = snapshot
+                retry = stamp is not None
+                inputs = _lexical_inputs(store, include_facts=include_facts, stamp=stamp)
+            if isinstance(inputs, LexicalIndex):
+                index = inputs
+            else:
+                index = LexicalIndex.build(inputs)
+                if stamp is not None:
+                    with _lexical_caches_lock:
+                        _lexical_caches.setdefault(store, {})[include_facts] = (stamp, index)
+            rows = _ranked_query(
+                parsed, candidates, index, include_provenance=include_provenance, sent=sent
+            )
+            reply = _place_ranked_rows(text, main, rows, slots=slots, budget=budget)
+        except Exception:
+            if retry:
+                continue
+            break
+        # Scoring and JSON placement may have overlapped a writer after the snapshot closed.
+        return reply if store.lexical_read_version() == candidate_version else text
+    return text
+
+
+def _place_ranked_rows(
+    text: str, main: QueryMatch, rows: Iterable[dict], *, slots: int, budget: int
+) -> str:
+    arrays = _listing_array_ends(text)
+    accounted = {_record_key(row) for group in main._groups for row in group}
+    tails: dict[str, list[str]] = {field: [] for field in arrays}
+    room = budget - len(text)
+    placed = 0
+    for row in rows:
+        kind, record_id = _record_key(row)
+        field = "facts" if kind == "fact" else "decisions"
+        if field not in arrays or (kind, record_id) in accounted:
+            continue
+        _, occupied = arrays[field]
+        separator = "," if occupied or tails[field] else ""
+        addition = separator + _dump(row | {"match": "ranked"})
+        if len(addition) > room:
+            break
+        tails[field].append(addition)
+        room -= len(addition)
+        placed += 1
+        if placed == min(slots, _RANKED_ROW_CAP):
+            break
+    for field, (at, _) in sorted(arrays.items(), key=lambda item: item[1][0], reverse=True):
+        if tails[field]:
+            text = text[:at] + "".join(tails[field]) + text[at:]
+    return text
+
+
 def _decision_listing_result(
     store,
     reader,
@@ -3321,6 +3606,8 @@ def _decision_listing_result(
     sent: frozenset[str] = frozenset(),
     include_provenance: bool = False,
     on_cut: Callable[[str], None] | None = None,
+    ranked: bool = False,
+    capture_legacy: Callable[[str], None] | None = None,
 ) -> tuple[str, list[str]]:
     """The text ``retrieve_decisions`` sends: an overview, or, with a narrowing filter, full
     records. The length of the text never exceeds the clamped ``budget_chars``.
@@ -3339,6 +3626,10 @@ def _decision_listing_result(
     wanted_files = _listing_texts(files)
     wanted_ids = _listing_texts(ids)
     terms = (query or "").lower().split()
+    candidate_version = None
+    if ranked and terms:
+        with contextlib.suppress(Exception):
+            candidate_version = store.lexical_read_version()
     everything = _retrieve_decisions_impl(store, include_superseded=True)
     if not (statuses or kinds or wanted_files or wanted_ids or terms):
         return _listing_overview(everything, include_superseded, limit, budget, on_cut=on_cut), []
@@ -3400,8 +3691,10 @@ def _decision_listing_result(
     held_by: dict[str, list[str]] = {}
     via: dict[str, list[str]] = {}
     replaced: dict[str, list[str]] = {}
+    match = None
     if terms:
-        match = match_query(store, [*pool, *facts], history, query or "")
+        candidates = [*pool, *facts]
+        match = match_query(store, candidates, history, query or "")
         groups = match._groups
         via = match.via_anchor
         replaced = match.history_replacements
@@ -3494,9 +3787,7 @@ def _decision_listing_result(
     )
     # Only decisions are claimed as sent: no surface back-references a fact. The rows of a
     # partial answer are not records sent in full, so none of them is claimed.
-    if partial is not None:
-        return text, []
-    if sent and not wanted_ids:
+    if partial is None and sent and not wanted_ids:
         answer, compact = json.loads(text), 0
         for i, row in enumerate(answer["decisions"]):
             if row["id"] in sent and row["status"] != "proposed":
@@ -3510,6 +3801,31 @@ def _decision_listing_result(
             )
             expanded = _dump(answer | {"hint": hint.lstrip()})
             text = expanded if len(expanded) <= len(text) else _dump(answer)
+    if (
+        candidate_version is not None
+        and match is not None
+        and not match.full
+        and len(returned) < limit
+        and len(text) < budget
+    ):
+        with contextlib.suppress(Exception):
+            if capture_legacy is not None:
+                capture_legacy(text)
+            text = _append_ranked_rows(
+                text,
+                store,
+                query or "",
+                candidates,
+                match,
+                candidate_version=candidate_version,
+                slots=limit - len(returned),
+                budget=budget,
+                include_facts=not kinds,
+                include_provenance=include_provenance,
+                sent=frozenset() if wanted_ids else sent,
+            )
+    if partial is not None:
+        return text, []
     return text, [
         d["id"]
         for d in returned
@@ -3720,17 +4036,18 @@ def retrieve_decisions(
     """List decisions from the store, bounded. The answer is one JSON object in one text block.
 
     With no narrowing filter you get an overview: the total, counts by status and kind, and the
-    newest records as compact rows. Pass a filter to get full records, with proposed records
-    after all other records. Without a query, each of those groups starts with gotchas, then
-    lessons and constraints, then other kinds, newest first per rank. On Codex and Claude Code,
-    a record already sent in full to the calling agent in this session becomes a compact row with
-    ``sent_earlier: true``; ``ids=[...]`` always requests full records. Proposed records never
-    become sent-earlier rows. Answers are cut at ``limit`` (default 25, max 100) or ``budget_chars``
+    newest records as compact rows. Pass a filter to get full records. Without a query, each
+    status group starts with gotchas, then lessons and constraints, then other kinds, newest
+    first per rank. On Codex and Claude Code, an existing claim for a full decision in this
+    session and for the calling agent makes it a pointer with ``sent_earlier: true``.
+    An ID lookup with ``ids=[...]`` and no ``query`` returns full bodies, even after an earlier
+    delivery. With a ``query``, ranked rows can be pointers. Proposed records never become
+    sent-earlier rows. Answers are cut at ``limit`` (default 25, max 100) or ``budget_chars``
     (default 24000, max 40000), whichever comes first; ``hint`` says what cut the list or why
     it is empty.
     Full records leave out ``provenance`` (capture source, session, commit); pass
     ``include_provenance=True`` for it on full records. Already-sent rows stay compact;
-    use ``ids=[...]`` with that flag for the full record.
+    use ``ids=[...]`` without ``query`` and with that flag for the full record.
 
     Filters combine with AND, and an empty one is ignored. ``status`` and ``kind`` take one
     value or a list (status: proposed, accepted, superseded, rejected, deprecated; kind: adr,
@@ -3749,18 +4066,36 @@ def retrieve_decisions(
     recency order above. A record found through an anchor starts with ``matched_anchors``,
     the anchors that held the word. When only history holds every word and
     a live record replaced it, that record is the answer and ``matched_history`` names the
-    history record. When no record holds every word, the answer is a partial answer
-    (``"match": "partial"``): compact rows of the records whose text holds at least half of
-    the words and at least two, each with ``matched_words``. A row is a pointer, not the
-    record: read the ones that are about your question with ``ids=[...]``. A query of one or
-    two words has no partial form. A query also returns the facts whose ``statement`` or
+    history record. When no record holds every word, the legacy result can be a partial answer
+    (``"match": "partial"``). Legacy partial rows are compact pointers to records whose text
+    holds at least half of the words and at least two, each with ``matched_words``. Read the
+    ones that are about your question with ``ids=[...]`` and no ``query``. A query of one or
+    two words has no partial form. Without a full or partial match the legacy result
+    stays empty and says why. A query also returns the facts whose ``statement`` or
     ``source`` hold every word, or hold it through an anchor, under ``facts``
     (``facts_matched`` counts them). Within each status group they come after the decisions
     that hold every word in their own text and take the room the records before them leave.
     ``kind`` keeps them out. A fact whose ``valid_to`` has passed is expired and history too,
     shown with ``include_superseded=True``. Read an omitted fact with ``list_facts(ids=[...])``
-    (ids in ``omitted_fact_ids``). Every match is counted, returned or not: one that had no room
-    is in ``omitted_ids`` or ``omitted_fact_ids``.
+    (ids in ``omitted_fact_ids``). Every legacy match is counted. Omission IDs are listed as
+    far as the budget allows.
+
+    When legacy matching finds no full match, ``retrieve_decisions`` can append up to six leads
+    marked ``"match": "ranked"`` in the existing ``decisions`` and ``facts`` arrays, within
+    ``limit`` and ``budget_chars``. An omitted full match still blocks ranking. Each ranked
+    suffix follows its legacy rows and puts proposals after other ranked rows. When the
+    legacy reply omits ``facts``, ranked facts are skipped. Counts, omission IDs, the hint and
+    top-level ``match`` describe the legacy answer. Read both arrays, if present, even when
+    ``returned`` is zero. Use each ranked row's ``compact`` flag to tell a pointer (``true``)
+    from a full body. Read a pointer in full by ID without ``query``, with
+    ``retrieve_decisions`` for a decision or ``list_facts`` for a fact. Ranked decisions honor
+    existing ``sent_earlier`` claims and become pointers when the rule applies. Receiving a
+    ranked body creates no claim, so a later ordinary query can deliver that record in full.
+
+    Accepted records have selection priority. Each array keeps proposals after other rows
+    within its legacy portion and within its ranked portion. The arrays have no shared wire
+    order.
+
     ``ids`` returns those records, superseded ones too. An id may be shortened to its first 8
     or more characters, in either letter case: it then reads the one record it starts, and
     ``id_lookup`` and ``hint`` say which full id it resolved to. A prefix that starts several
@@ -3775,7 +4110,14 @@ def retrieve_decisions(
     store = _get_store()
     prefix = _sent_prefix(store)
     sent, claims = _sent_ids(store, prefix) if prefix is not None else (frozenset(), False)
+    legacy_text = None
+
+    def capture_legacy(value: str) -> None:
+        nonlocal legacy_text
+        legacy_text = value
+
     for _attempt in range(2):
+        legacy_text = None
         text, full_ids = _decision_listing_result(
             store,
             reader,
@@ -3790,6 +4132,8 @@ def retrieve_decisions(
             borrowed_from=borrowed_from,
             sent=sent,
             include_provenance=include_provenance,
+            ranked=True,
+            capture_legacy=capture_legacy,
         )
         if claims and full_ids:
             supporting = store.facts_by_supported_decision()
@@ -3805,7 +4149,7 @@ def retrieve_decisions(
             break
         sent, claims = frozenset(), False
     # An overview (no narrowing filter) is a glance at the store, not a question: no row.
-    _journal_listing(store, "retrieve_decisions", text, "decisions")
+    _journal_listing(store, "retrieve_decisions", legacy_text or text, "decisions")
     return ToolResult(content=text)
 
 

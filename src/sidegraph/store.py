@@ -61,7 +61,14 @@ from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
-from . import checkout_window, maintenance, maintenance_clock, store_format, store_layout
+from . import (
+    checkout_window,
+    lexical_generation,
+    maintenance,
+    maintenance_clock,
+    store_format,
+    store_layout,
+)
 from . import delivery as delivery_ledger
 from .domain_splits import split_added_by
 from .gitenv import run_git
@@ -1719,6 +1726,7 @@ class Store:
                         self._conn.execute(
                             f"PRAGMA busy_timeout = {int(busy_timeout_seconds * 1000)}"
                         )
+            self._lexical_index_identity = _store_root_identity(index)
             self._conn.row_factory = sqlite3.Row
             self._conn.executescript(_SCHEMA_SQL)
             if not existing_only:
@@ -3321,6 +3329,77 @@ class Store:
                     self._conn.execute(f"RELEASE {name}")
                 raise
             self._conn.execute(f"RELEASE {name}")
+
+    def ensure_lexical_generation(self) -> bool:
+        """Install optional ranked-read invalidation without waiting for a competing writer."""
+        with self._lock:
+            identity = self._lexical_index_identity
+            if identity is None or identity != _store_root_identity(self.path / "index.db"):
+                return False
+            if lexical_generation.stamp(self._conn, identity) is not None:
+                return True
+            if self._conn.in_transaction:
+                return False
+            timeout = self._conn.execute("PRAGMA busy_timeout").fetchone()[0]
+            self._conn.execute("PRAGMA busy_timeout = 0")
+            try:
+                with self._mutation():
+                    if lexical_generation.stamp(self._conn, identity) is not None:
+                        return True
+                    return lexical_generation.install(self._conn)
+            except sqlite3.OperationalError as error:
+                if getattr(error, "sqlite_errorcode", 0) & 0xFF not in (
+                    sqlite3.SQLITE_BUSY,
+                    sqlite3.SQLITE_LOCKED,
+                    sqlite3.SQLITE_READONLY,
+                    sqlite3.SQLITE_CANTOPEN,
+                ):
+                    raise
+                return False
+            finally:
+                self._conn.execute(f"PRAGMA busy_timeout = {timeout}")
+
+    def lexical_read_version(self) -> tuple[int, int]:
+        """Fence candidate reads against writes on this handle and on other connections."""
+        with self._lock:
+            version = self._conn.execute("PRAGMA data_version").fetchone()[0]
+            return version, self._conn.total_changes
+
+    @contextmanager
+    def lexical_read_snapshot(
+        self, candidate_version: tuple[int, int], *, use_cache: bool
+    ) -> Iterator[tuple[lexical_generation.LexicalStamp | None, tuple[int, int]]]:
+        """Pin the index and reuse legacy candidates only if their version still holds."""
+        with self._lock:
+            if self.lexical_read_version() != candidate_version:
+                raise RuntimeError("ranked candidates changed before lexical snapshot")
+            own = not self._conn.in_transaction
+            cache_ready = False
+            if own and use_cache:
+                # Installing the cache can change only derived generation state on this handle.
+                # A failed install still permits a fresh read of the scoring inputs.
+                with contextlib.suppress(Exception):
+                    cache_ready = self.ensure_lexical_generation()
+            if own:
+                self._conn.execute("BEGIN DEFERRED")
+            expected = (candidate_version[0], self._conn.total_changes)
+            try:
+                # BEGIN DEFERRED alone does not pin the database.
+                self._conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+                if self.lexical_read_version() != expected:
+                    raise RuntimeError("ranked candidates changed while opening lexical snapshot")
+                stamp = None
+                identity = self._lexical_index_identity
+                if cache_ready and identity is not None:
+                    with contextlib.suppress(Exception):
+                        if identity == _store_root_identity(self.path / "index.db"):
+                            stamp = lexical_generation.stamp(self._conn, identity)
+                yield stamp, expected
+            finally:
+                if own:
+                    self._conn.rollback()
+            if self.lexical_read_version() != expected:
+                raise RuntimeError("ranked candidates changed during lexical snapshot")
 
     # -- index writers (derived; index.db only) ------------------------------
 

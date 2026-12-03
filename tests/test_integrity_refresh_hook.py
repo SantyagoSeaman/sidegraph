@@ -659,6 +659,7 @@ def test_combined_helper_defects_keep_the_missing_variable_notice(
 @pytest.mark.parametrize("host", ["claude", "codex"])
 def test_linked_worktree_gets_the_main_checkouts_uutils_notice(sandbox, monkeypatch, capsys, host):
     repo, store_dir, graph = project(sandbox)
+    monkeypatch.setattr(githooks, "MKDIR_PROBE_CAP_SECONDS", 5.0)
     _wt, wt_store = worktree_project(sandbox, repo)
     install(sandbox, repo)
     info = githooks.repo_info(repo)

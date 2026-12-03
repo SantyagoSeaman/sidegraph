@@ -720,13 +720,14 @@ all other fields are unchanged. Pass `include_provenance=True` for the full prov
 block. Provenance is removed before the budget cut, so budget-bound answers can fit more
 records. The flag leaves the overview unchanged.
 
-On Codex and Claude Code, when the calling agent is known exactly, a non-proposed record
-already sent in full to that agent by an MCP read in this session is a compact row with `id`,
-`kind`, `status`, `title`, `valid_from` and `sent_earlier: true`. Record selection charges the
-full body's cost. The hint explains and counts returned pointers when their savings cover
+On Codex and Claude Code, when the calling agent is known exactly, an existing claim for a full
+decision in this session and for that agent makes it a compact row with `id`, `kind`, `status`,
+`title`, `valid_from` and `sent_earlier: true`. Legacy selection charges the full body's cost.
+The hint explains and counts returned legacy pointers when their savings cover
 the explanation. Listing reads mark full decisions as sent only if they have no live accepted
-supporting facts. Asking with `ids=[...]` always requests full records, even after an earlier
-delivery. Use it with `include_provenance=True` to include provenance. The flag alone keeps
+supporting facts. An ID lookup with `ids=[...]` and no `query` returns full bodies, even after
+an earlier delivery. With a `query`, ranked rows can be pointers. Set
+`include_provenance=True` on the ID lookup to include provenance. The flag alone keeps
 sent-earlier rows compact.
 
 #### A shortened id
@@ -842,17 +843,17 @@ A record is live here until its `valid_to` passes: a successor that ends next mo
 returned, one that has ended is not. `matched` counts every live decision that replaced a
 match, those cut by `limit` or `budget_chars` included (`omitted` and `omitted_ids` say which
 were left out); a replacing fact counts in `facts_matched`, not in `matched`. A history match that nothing replaced, or whose live
-successor a filter excludes, is answered as before: empty, with the history hint below.
+successor a filter excludes, leaves an empty legacy result with the history hint below.
 
 **Partial answer.** When no decision and no fact holds every word of `query`, in its text or
 through an anchor, and no record of the hidden history holds every word either, the answer
 is a partial answer if some record's own text holds at least half of the distinct words,
 rounded up, and at least two of them: 2 of 3, 2 of 4, 3 of 5. Words held only through an
 anchor do not count towards it, and a query of one or two words has no partial form: one word
-of two is an any-word match, so the answer stays empty and says why: it names a word only
+of two is an any-word match, so the legacy result stays empty and says why. It names a word only
 when some word occurs in no searched record.
-A partial answer carries `"match": "partial"`, and `decisions` and `facts` hold rows, not
-records:
+A partial legacy answer carries `"match": "partial"`. The legacy partial rows are compact
+pointers.
 
 ```json
 {
@@ -872,27 +873,41 @@ A decision row is `matched_words`, `id`, `kind`, `status`, `title`, `valid_from`
 `matched_words`, `id`, `status` and the `statement`, clipped to 240 characters. Rows come
 in this order: records that are not proposed first; then the words held, most first; then
 mistakes first, then newest first; a fact after the decisions that hold as many words. Read
-a record in full with `retrieve_decisions(ids=[...])` or `list_facts(ids=[...])`. A row
-is a pointer, not a record sent to the agent: it is never a `sent_earlier` row, it does not
+a record in full by ID without `query`, using `retrieve_decisions(ids=[...])` or
+`list_facts(ids=[...])`. A legacy partial row is a pointer. It is never a
+`sent_earlier` row, it does not
 make a later answer one, and it is not journaled as delivered. `limit` and `budget_chars`
 cut the rows as they cut records, and the counts and `omitted_ids` follow the rules above.
 Under `status`, `kind`, `files` or `ids` the first sentence of the hint reads `No record
 these filters admit holds every word of the query.`
 
-**Order and bounds.** Filtered listings place accepted records and other admitted statuses
-before `proposed`. In a filtered call without `query`, each group puts `gotcha` first, then
+**Ranked fallback.** When legacy matching finds no full match, `retrieve_decisions` can append
+up to six leads marked `"match": "ranked"` in the existing `decisions` and `facts` arrays,
+within `limit` and `budget_chars`. An omitted full match still blocks ranking. Each ranked
+suffix follows its legacy rows and puts proposals after other ranked rows. When the legacy
+reply omits `facts`, ranked facts are skipped. Counts, omission IDs, the hint and top-level
+`match` describe the legacy answer. Read both arrays, if present, even when `returned` is zero.
+Use each ranked row's `compact` flag to tell a pointer (`true`) from a full body. Read a pointer
+in full by ID without `query`, with `retrieve_decisions` for a decision or `list_facts` for a
+fact. Ranked decisions honor existing `sent_earlier` claims and become pointers when the rule
+applies. Receiving a ranked body creates no claim, so a later ordinary query can deliver that
+record in full.
+
+**Order and bounds.** Accepted records have selection priority. Each array keeps proposals after
+other rows within its legacy portion and within its ranked portion. The arrays have no shared
+wire order. In a filtered call without `query`, each group puts `gotcha` first, then
 `lesson` and `constraint` together, then everything else. Within a rank the newest `valid_from`
 comes first, with descending `id` as the tie-break. Records are added while the answer stays within
 `budget_chars` and the count within `limit`. A record is
 never cut in the middle: the first one that does not fit ends the list, and if even the first
-does not fit, `decisions` is empty and the hint says so. `limit` is clamped to 1..100 and
-`budget_chars` to 4,000..40,000, so no argument turns the call back into a dump.
+legacy record does not fit, the legacy portion of `decisions` is empty and the hint says so.
+`limit` is clamped to 1..100 and `budget_chars` to 4,000..40,000, so no argument turns the
+call back into a dump.
 
-In a query answer the groups are placed in this order: the decisions whose own text holds
-every word, then the facts whose own text does, then the decisions that hold a word only
-through an anchor, then the facts that do. Every record that is not proposed, in any group,
-comes before the proposed ones, each half in the order above; a later group takes only the
-room the ones before it leave. Every match is counted and, when it is not returned, listed in `omitted_ids` or
+Legacy query placement starts with the decisions whose own text holds every word, then the
+facts whose own text does, then the decisions that hold a word only through an anchor, then
+the facts that do. Non-proposed records get first use of the budget in that order, followed
+by proposals in the same order. Every legacy match is counted. Omitted matches are listed in `omitted_ids` or
 `omitted_fact_ids` as far as the ids fit. When the returned records fill the budget to within
 about a hundred characters, the last of them gives way to that account and is then the first
 id listed.
@@ -923,7 +938,7 @@ to narrow or raise it (a bound already at its maximum is not offered); or that s
 could not be read, which it leaves to `unresolved_files` to name. Read it before concluding
 that the store holds nothing.
 
-The reason for an empty answer to a `query` depends on its length. One word: `No searched
+The reason for an empty legacy answer to a `query` depends on its length. One word: `No searched
 record holds that word, in its text or in the name or path of the code it is anchored to. Try
 another word, a symbol or a file name.` No word of the query occurs in any searched record:
 `None of its words occurs in any searched record. Try other words, a symbol or a file name.`

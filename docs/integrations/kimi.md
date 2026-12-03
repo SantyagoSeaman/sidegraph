@@ -30,7 +30,7 @@ already has an `mcpServers` object, add only the `sidegraph` entry to it.
   "mcpServers": {
     "sidegraph": {
       "command": "uvx",
-      "args": ["--from", "sidegraph==0.37.0", "--python", "3.13", "sidegraph-mcp", "--repo-root"]
+      "args": ["--from", "sidegraph==0.38.0", "--python", "3.13", "sidegraph-mcp", "--repo-root"]
     }
   }
 }
