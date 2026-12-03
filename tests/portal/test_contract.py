@@ -42,6 +42,14 @@ ROUTE_PATHS = {
 }
 
 
+def test_portal_guide_explains_legacy_search_and_ranked_mcp_leads() -> None:
+    guide = ROOT / "docs" / "guides" / "portal.md"
+    browse = guide.read_text(encoding="utf-8").split("## Browse\n", 1)[1].split("\n## ", 1)[0]
+    text = " ".join(browse.split())
+    assert "The Portal uses legacy matching." in text
+    assert "MCP can append ranked leads when legacy matching finds no full match." in text
+
+
 def test_route_table_and_examples_cover_the_contract() -> None:
     from sidegraph.portal import contract
 

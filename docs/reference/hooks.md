@@ -251,16 +251,17 @@ Behavior:
    text from step 4. The hook assembles those pieces with blank lines between them.
    `render_toc` and `top_tier_map` format the map. The introduction reads:
 
+   > Before you search or read files to answer a question about this project or to plan a
+   > change, call retrieve_decisions(query="…") with a few words that name the topic.
+   >
    > Sidegraph is a plugin that keeps this project's decision graph: decisions, rejected
    > alternatives and gotchas, anchored to the code and shared by sessions and agents. Use it to
    > learn why things are the way they are before you change them, and to record what you learn.
    >
-   > Read: Before you search or read files to answer a question about this project or to plan a
-   > change, call retrieve_decisions(query="…") with a few words that name the topic. For files
-   > or symbols you are about to change, call get_task_context(files=[…]) with repo-relative
-   > paths, or get_task_context(entities=[{"name": "…"}]) when you know a symbol's name and not
-   > its file; there is no need to search for the path first. Before a non-trivial change, run
-   > the sidegraph check-plan skill if it is available.
+   > Read: For files or symbols you are about to change, call get_task_context(files=[…]) with
+   > repo-relative paths, or get_task_context(entities=[{"name": "…"}]) when you know a symbol's
+   > name and not its file; there is no need to search for the path first. Before a non-trivial
+   > change, run the sidegraph check-plan skill if it is available.
    >
    > Record: call propose_decisions for a choice you made, an approach you abandoned or a trap
    > you found; call supersede_decision when a record became false.

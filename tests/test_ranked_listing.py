@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -9,8 +10,8 @@ import pytest
 from sidegraph import server
 from sidegraph import store as store_module
 from sidegraph.config import CURRENT_SESSION, SessionHint
-from sidegraph.lexical import Evidence, LexicalIndex
-from sidegraph.schema import AnchorBinding, Decision, Fact, Provenance
+from sidegraph.lexical import Evidence, LexicalIndex, literal_component_words
+from sidegraph.schema import AnchorBinding, Decision, Entity, Fact, Provenance
 from sidegraph.store import Store
 from tests.test_host_stop import _run as run_stop
 from tests.test_host_stop import _substantial
@@ -110,6 +111,239 @@ def test_ranked_facts_need_a_legacy_facts_array(store):
     assert _public(MISS) == base
 
 
+def test_own_literal_decision_keeps_priority_with_an_incidental_anchor(store):
+    decision = _decision(store, "Keep the guard", choice="Use quartzguard")
+    anchor = store.upsert_entity(Entity(canonical_name="quartz"))
+    store.add_binding(AnchorBinding(record_id=decision.id, entity_id=anchor.entity_id, tier=0))
+    _fact(store, "Use quartzguard")
+
+    answer = json.loads(_public("quartz_guard", limit=1))
+    (row,) = answer["decisions"]
+    assert row["id"] == decision.id and row["match"] == "ranked"
+    assert "matched_anchors" not in row
+    candidates = server._retrieve_decisions_impl(store) + server._list_facts_impl(store)
+    documents = server._lexical_inputs(store, include_facts=True, stamp=None)
+    rows = server._ranked_query(
+        server.analyse_query("quartz_guard"),
+        candidates,
+        LexicalIndex.build(documents),
+        include_provenance=False,
+        sent=frozenset(),
+    )
+    assert next(iter(rows))["id"] == decision.id
+
+
+@pytest.mark.parametrize(("query", "found"), [("36.1", False), ("0.36", True), ("0.36.1", True)])
+def test_version_in_a_path_uses_version_boundaries(store, query, found):
+    decision = _decision(store, choice="Pin refs/v０.３６.１")
+    assert not json.loads(_legacy(store, query))["decisions"]
+    rows = json.loads(_public(query))["decisions"]
+    assert [(row["id"], row["match"]) for row in rows] == (
+        [(decision.id, "ranked")] if found else []
+    )
+
+
+@pytest.mark.parametrize("query", ["./main", ".\\main"])
+def test_relative_single_segment_path_needs_path_evidence(store, query):
+    _decision(store, "Keep the main store")
+    path = _decision(store, "Keep the file", choice="Scan src/main")
+    assert not json.loads(_legacy(store, query))["decisions"]
+    (row,) = json.loads(_public(query))["decisions"]
+    assert row["id"] == path.id and row["match"] == "ranked"
+
+
+@pytest.mark.parametrize(
+    ("query", "source_path"),
+    [
+        ("./main.config", "src/main.config"),
+        ("./cache_policy", "src/cache_policy"),
+        ("/main.config", r"\main.config"),
+        ("../cache_policy", r"..\cache_policy"),
+    ],
+)
+def test_compound_single_segment_path_requires_path_evidence(store, query, source_path):
+    _decision(store, "Keep the settings", choice="Read cache policy and main config")
+    assert not json.loads(_public(query))["decisions"]
+    path = _decision(store, "Keep the file", choice=f"Scan {source_path}")
+    (row,) = json.loads(_public(query))["decisions"]
+    assert row["id"] == path.id and row["match"] == "ranked"
+
+
+def test_stemming_cache_plural_and_proceeding():
+    assert literal_component_words("caches") == literal_component_words("cache")
+    (stem,) = literal_component_words("proceeding")
+    assert literal_component_words(stem) == (stem,)
+
+
+@pytest.mark.parametrize("verb", ["caching", "cached"])
+def test_ranked_cache_inflections_retrieve_the_plural(store, verb):
+    plural = _decision(store, "Caches reports")
+    assert literal_component_words(verb) == literal_component_words("cache")
+    (row,) = json.loads(_public(f"{verb} report zebra"))["decisions"]
+    assert row["id"] == plural.id and row["match"] == "ranked"
+
+
+def test_read_only_extended_error_reuses_postings(store, monkeypatch):
+    lead = _decision(store)
+    attempts = []
+
+    def readonly_install(conn):
+        attempts.append(conn)
+        err = sqlite3.OperationalError("attempt to write a readonly database")
+        err.sqlite_errorcode = sqlite3.SQLITE_READONLY_DIRECTORY
+        raise err
+
+    monkeypatch.setattr(store_module.lexical_generation, "install", readonly_install)
+    wire = _public(MISS)
+    assert json.loads(wire)["decisions"][0]["id"] == lead.id
+
+    def unexpected_build(documents):
+        pytest.fail("the unchanged read-only snapshot must reuse its postings")
+
+    monkeypatch.setattr(LexicalIndex, "build", unexpected_build)
+    assert _public(MISS) == wire
+    assert attempts == [store._conn]
+
+
+def test_read_only_ranked_cache_reuses_postings_until_another_connection_writes(store, monkeypatch):
+    lead = _decision(store, "Cancel archive")
+    reader = sqlite3.connect(store.path.joinpath("index.db").as_uri() + "?mode=ro", uri=True)
+    reader.row_factory = sqlite3.Row
+    trace = []
+    reader.set_trace_callback(trace.append)
+    builds = []
+    build = LexicalIndex.build
+
+    def record_build(documents):
+        builds.append(True)
+        return build(documents)
+
+    monkeypatch.setattr(LexicalIndex, "build", record_build)
+    with closing(reader), monkeypatch.context() as patch:
+        patch.setattr(store, "_conn", reader)
+        assert _public(lead.title) == _legacy(store, lead.title)
+        assert not any(sql.startswith("BEGIN IMMEDIATE") for sql in trace)
+        before = _public(MISS)
+        assert json.loads(before)["decisions"][0]["id"] == lead.id
+        assert _public(MISS) == before
+        assert _public(lead.title) == _legacy(store, lead.title)
+        assert builds == [True]
+        assert sum(sql.startswith("BEGIN IMMEDIATE") for sql in trace) <= 1
+        with Store(store.path) as writer:
+            new = _decision(writer, "Cancel archive retained")
+        assert new.id in _public(MISS)
+        assert builds == [True, True]
+
+
+def test_session_claim_checks_validate_only_relevant_accepted_facts(store, monkeypatch):
+    unsupported = _decision(store, "claim fixture one")
+    supported = _decision(store, "claim fixture two")
+    now = datetime.now(UTC)
+    for supporters, status, valid_to in (
+        ([supported.id], "accepted", None),
+        ([unsupported.id], "accepted", now),
+        ([unsupported.id], "proposed", None),
+        ([], "accepted", None),
+    ):
+        store.add_fact(
+            Fact(
+                statement=f"{status} evidence for {supporters}",
+                source="manual",
+                status=status,
+                supports=supporters,
+                valid_from=now - timedelta(days=1),
+                valid_to=valid_to,
+                provenance=Provenance(source="manual"),
+            )
+        )
+    validate = Fact.model_validate_json
+    validated = []
+
+    def record_validation(data):
+        fact = validate(data)
+        validated.append(fact.supports)
+        return fact
+
+    monkeypatch.setattr(Fact, "model_validate_json", record_validation)
+    token = CURRENT_SESSION.set(SessionHint("claim-fixture", "codex", agent_exact=True))
+    try:
+        text = server.retrieve_decisions(kind="gotcha").content[0].text
+        assert {row["id"] for row in json.loads(text)["decisions"]} == {
+            unsupported.id,
+            supported.id,
+        }
+        assert list(store.meta_with_prefix("mcp_sent:claim-fixture:-:")) == [
+            f"mcp_sent:claim-fixture:-:{unsupported.id}"
+        ]
+        assert validated == []
+    finally:
+        CURRENT_SESSION.reset(token)
+
+
+def test_ranked_cache_refreshes_after_an_external_canonical_edit(store):
+    lead = _decision(store, "Cancel archive")
+    assert json.loads(_public(MISS))["decisions"][0]["id"] == lead.id
+    assert store.get_meta("lexical_generation")
+    canonical = store.path / "decisions" / f"{lead.id}.json"
+    data = json.loads(canonical.read_text())
+    canonical.write_text(json.dumps(data | {"title": "Shift spindle"}) + "\n")
+    store.refresh_if_stale()
+
+    assert not json.loads(_public(MISS))["decisions"]
+    (row,) = json.loads(_public("shifting spindles zebra"))["decisions"]
+    assert row["id"] == lead.id and row["match"] == "ranked"
+
+
+def test_ranked_installation_leaves_five_pages_for_the_next_claim(store):
+    decisions = [
+        _decision(store, "Case Cancel archive" if i == 0 else f"Case policy {i}")
+        for i in range(100)
+    ]
+    pages = store._conn.execute("PRAGMA page_count").fetchone()[0]
+    store._conn.execute(f"PRAGMA max_page_count = {pages + 5}")
+    token = CURRENT_SESSION.set(SessionHint("capacity", "codex", agent_exact=True))
+    try:
+        server.retrieve_decisions(ids=[decisions[0].id])
+        assert json.loads(_public(MISS))["decisions"][0]["match"] == "ranked"
+        _public("case", limit=100, budget_chars=40000)
+        assert len(store.meta_with_prefix("mcp_sent:capacity:-:")) == 100
+        assert store.get_meta("lexical_generation") is None
+    finally:
+        CURRENT_SESSION.reset(token)
+
+
+@pytest.mark.parametrize(("page_size", "reserve"), [(1024, 4), (4096, 5)])
+def test_lexical_install_checks_actual_reserve_before_commit(store, page_size, reserve):
+    class RollbackMeasurement(Exception):
+        pass
+
+    conn = store._conn
+    conn.execute(f"PRAGMA page_size = {page_size}")
+    conn.execute("VACUUM")
+
+    def used_pages():
+        page_count = conn.execute("PRAGMA page_count").fetchone()[0]
+        free_count = conn.execute("PRAGMA freelist_count").fetchone()[0]
+        return page_count - free_count
+
+    before = used_pages()
+    # SQLite versions can lay out the schema differently. Measure the real install's cost.
+    with pytest.raises(RollbackMeasurement), store._mutation():
+        assert store_module.lexical_generation.install(conn)
+        after = used_pages()
+        raise RollbackMeasurement
+    limit = after + reserve
+    assert conn.execute(f"PRAGMA max_page_count = {limit}").fetchone()[0] == limit
+
+    assert store.ensure_lexical_generation() is (reserve >= 5)
+    if reserve < 5:
+        assert used_pages() == before
+        assert store.get_meta("lexical_generation") is None
+    else:
+        assert limit - used_pages() == reserve
+        assert store.get_meta("lexical_generation")
+
+
 def test_unlisted_omissions_and_raw_legacy_bytes_are_preserved(store, monkeypatch):
     kept = _decision(store, 'Cancelled archive café "[x]"')
     kept_fact = _fact(store, 'Cancelled archive 🧪 "[]".')
@@ -166,9 +400,16 @@ def test_disk_full_retries_fresh_and_failed_retry_preserves_legacy(store, monkey
     lead = _decision(store)
     base = _legacy(store, MISS)
     pages = store._conn.execute("PRAGMA page_count").fetchone()[0]
-    store._conn.execute(f"PRAGMA max_page_count = {pages}")
-    with pytest.raises(sqlite3.OperationalError, match="database or disk is full"):
-        store.ensure_lexical_generation()
+    install = store_module.lexical_generation.install
+
+    def fill_during_install(conn):
+        conn.execute(f"PRAGMA max_page_count = {pages}")
+        return install(conn)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store_module.lexical_generation, "install", fill_during_install)
+        with pytest.raises(sqlite3.OperationalError, match="database or disk is full"):
+            store.ensure_lexical_generation()
     reply = json.loads(_public(MISS))
     assert reply["decisions"][0]["id"] == lead.id
     assert reply["decisions"][0]["match"] == "ranked"

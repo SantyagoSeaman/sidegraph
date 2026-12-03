@@ -330,24 +330,23 @@ def test_listing_omits_the_explanation_when_the_pointer_saves_too_little(memory,
 
 def test_listing_reads_support_only_for_unclaimed_decisions(memory, monkeypatch):
     store, _, _ = memory
-    support = store.facts_by_supported_decision
-    reads = 0
+    support = store.decisions_with_live_support
+    reads = []
 
-    def counted_support():
-        nonlocal reads
-        reads += 1
-        return support()
+    def counted_support(ids):
+        reads.append(list(ids))
+        return support(ids)
 
-    monkeypatch.setattr(store, "facts_by_supported_decision", counted_support)
+    monkeypatch.setattr(store, "decisions_with_live_support", counted_support)
     with caller(exact=False):
         listing(monkeypatch, store, status="accepted", limit=1)
-    assert reads == 0
+    assert reads == []
     with caller():
-        listing(monkeypatch, store, status="accepted", limit=1)
-        assert reads == 1
+        first = listing(monkeypatch, store, status="accepted", limit=1)
+        assert reads == [[first["decisions"][0]["id"]]]
         second = listing(monkeypatch, store, status="accepted", limit=1)
     assert second["decisions"][0]["sent_earlier"] is True
-    assert reads == 1
+    assert reads == [[first["decisions"][0]["id"]]]
 
 
 @pytest.mark.parametrize("limit,budget", [(1, 24000), (100, 4000)])

@@ -122,6 +122,7 @@ from .store_layout import (
     check_store_requirement,
     hot_archive_difference,
     index_stamp,
+    is_expired,
     is_regular_file,
     stat_entry,
     symlinked_internals,
@@ -1467,6 +1468,10 @@ class RetireRefusedError(ValueError):
     so a host may show it as is."""
 
 
+class _LexicalReserveError(Exception):
+    """Roll back optional cache installation when ordinary writes need the remaining pages."""
+
+
 class StoreBusyError(sqlite3.OperationalError):
     """The outermost mutation could not reserve SQLite before running its body."""
 
@@ -1727,6 +1732,7 @@ class Store:
                             f"PRAGMA busy_timeout = {int(busy_timeout_seconds * 1000)}"
                         )
             self._lexical_index_identity = _store_root_identity(index)
+            self._lexical_read_only = False
             self._conn.row_factory = sqlite3.Row
             self._conn.executescript(_SCHEMA_SQL)
             if not existing_only:
@@ -3338,7 +3344,7 @@ class Store:
                 return False
             if lexical_generation.stamp(self._conn, identity) is not None:
                 return True
-            if self._conn.in_transaction:
+            if self._conn.in_transaction or self._lexical_read_only:
                 return False
             timeout = self._conn.execute("PRAGMA busy_timeout").fetchone()[0]
             self._conn.execute("PRAGMA busy_timeout = 0")
@@ -3346,9 +3352,23 @@ class Store:
                 with self._mutation():
                     if lexical_generation.stamp(self._conn, identity) is not None:
                         return True
-                    return lexical_generation.install(self._conn)
+                    if not lexical_generation.install(self._conn):
+                        return False
+                    # Check what installation actually consumed before committing it.
+                    pages, limit, free = (
+                        self._conn.execute(f"PRAGMA {name}").fetchone()[0]
+                        for name in ("page_count", "max_page_count", "freelist_count")
+                    )
+                    if limit - pages + free < 5:
+                        raise _LexicalReserveError
+                    return True
+            except _LexicalReserveError:
+                return False
             except sqlite3.OperationalError as error:
-                if getattr(error, "sqlite_errorcode", 0) & 0xFF not in (
+                code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+                if code == sqlite3.SQLITE_READONLY:
+                    self._lexical_read_only = True
+                if code not in (
                     sqlite3.SQLITE_BUSY,
                     sqlite3.SQLITE_LOCKED,
                     sqlite3.SQLITE_READONLY,
@@ -3368,18 +3388,24 @@ class Store:
     @contextmanager
     def lexical_read_snapshot(
         self, candidate_version: tuple[int, int], *, use_cache: bool
-    ) -> Iterator[tuple[lexical_generation.LexicalStamp | None, tuple[int, int]]]:
+    ) -> Iterator[tuple[lexical_generation.LexicalCacheKey | None, tuple[int, int]]]:
         """Pin the index and reuse legacy candidates only if their version still holds."""
         with self._lock:
             if self.lexical_read_version() != candidate_version:
                 raise RuntimeError("ranked candidates changed before lexical snapshot")
             own = not self._conn.in_transaction
             cache_ready = False
+            read_only = False
             if own and use_cache:
                 # Installing the cache can change only derived generation state on this handle.
                 # A failed install still permits a fresh read of the scoring inputs.
                 with contextlib.suppress(Exception):
-                    cache_ready = self.ensure_lexical_generation()
+                    read_only = self._lexical_read_only or bool(
+                        self._conn.execute("PRAGMA query_only").fetchone()[0]
+                    )
+                    if not read_only:
+                        cache_ready = self.ensure_lexical_generation()
+                        read_only = self._lexical_read_only
             if own:
                 self._conn.execute("BEGIN DEFERRED")
             expected = (candidate_version[0], self._conn.total_changes)
@@ -3388,12 +3414,18 @@ class Store:
                 self._conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
                 if self.lexical_read_version() != expected:
                     raise RuntimeError("ranked candidates changed while opening lexical snapshot")
-                stamp = None
+                stamp: lexical_generation.LexicalCacheKey | None = None
                 identity = self._lexical_index_identity
-                if cache_ready and identity is not None:
+                if (cache_ready or read_only) and identity is not None:
                     with contextlib.suppress(Exception):
                         if identity == _store_root_identity(self.path / "index.db"):
-                            stamp = lexical_generation.stamp(self._conn, identity)
+                            # On this read-only handle every change requires a new snapshot,
+                            # even when a writer changes only non-searchable data.
+                            stamp = (
+                                expected
+                                if read_only
+                                else lexical_generation.stamp(self._conn, identity)
+                            )
                 yield stamp, expected
             finally:
                 if own:
@@ -4260,6 +4292,20 @@ class Store:
             for sid in dict.fromkeys(f.supports):
                 out.setdefault(sid, []).append(f)
         return out
+
+    def decisions_with_live_support(self, decision_ids: Sequence[str]) -> set[str]:
+        """Find which decisions have accepted, unexpired evidence for a delivery claim."""
+        if not decision_ids:
+            return set()
+        marks = ", ".join("?" for _ in decision_ids)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT support.value, json_extract(facts.data, '$.valid_to') "
+                "FROM facts, json_each(facts.data, '$.supports') AS support "
+                f"WHERE facts.status = ? AND support.value IN ({marks})",
+                (DecisionStatus.ACCEPTED.value, *decision_ids),
+            ).fetchall()
+        return {record_id for record_id, valid_to in rows if not is_expired(valid_to)}
 
     def valid_facts_for_entity(self, entity_id: str, as_of: datetime | None = None) -> list[Fact]:
         """Currently-valid, non-superseded facts bound to entity_id via a live|degraded

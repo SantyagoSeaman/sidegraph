@@ -219,18 +219,18 @@ up to 3,000 nodes; a larger store is truncated, and the page says how many nodes
 The layout is computed behind a "Laying out the graph…" notice, again when a filter or the
 data changes, and in between the graph stays still: dragging a node moves only that node. Tick
 "Superseded / history" to include superseded and rejected records; the search box above the graph
-follows the same tick.
+follows the same tick. Each search reads record status and domain labels from one index snapshot.
 
 **Records.** A table with the same search and filters for status, kind, domain, layer and code
 anchors. Tick "Search history too" to search closed records too.
 
 Records and Graph search match each word against record text and searchable anchor names or
 paths. Anchor matching skips domain labels. Use the domain filter to browse by label. A record
-must match every word. When none does, the search lists the closest partial matches. It is the
-matching `retrieve_decisions(query=...)` uses, with one
-difference: that tool leaves out some proposals, depending on its settings, and the Portal
-shows all of them. Typing the first eight or more characters of a record id in the search box
-opens that record when only one record's id starts with them; keep typing otherwise.
+must match every word. When none does, the search lists the closest partial matches.
+The Portal uses legacy matching. MCP can append ranked leads when legacy matching finds no full
+match. `retrieve_decisions(query=...)` can leave out some proposals depending on its settings.
+The Portal shows all proposals. Typing the first eight or more characters of a record id in the
+search box opens that record when only one record's id starts with them; keep typing otherwise.
 
 **The record card.** Every field, the version history in both directions, supporting facts,
 provenance and the ratifier. Each code anchor shows its file, line and a snippet of the code,

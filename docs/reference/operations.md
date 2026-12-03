@@ -64,6 +64,11 @@ stamp of their family or to `unattributed`, see [hooks](hooks.md#session-attribu
 
 ## Disk
 
+Ranked `retrieve_decisions` lookups keep lexical postings in process. With a read-only
+index, the postings are reused while the same connection sees the same database version.
+The optional generation triggers are installed only when the index can be written and
+SQLite's page limit leaves room for ordinary writes.
+
 | Item | Size here | Grows with |
 |---|---|---|
 | Canonical store (`.sidegraph/**/*.json`, committed) | **968 KiB / 1,426 files, ~695 B per record** | Records. ~695 B/record means 10,000 records ≈ 7 MiB of git-friendly text |

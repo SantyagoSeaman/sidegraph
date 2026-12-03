@@ -7,6 +7,21 @@ interfaces, exactly, and what each one promises: [`docs/reference/stability.md`]
 
 ## [Unreleased]
 
+## [0.39.0] — 2026-12-03
+
+### Fixed
+
+- The SessionStart introduction opens with the read order again: "Before you search
+  or read files…, call retrieve_decisions(…)" is its first line, ahead of what
+  Sidegraph is. Since 0.37.0 the order sat below the introduction, and agents given
+  a bare file name more often read the file before they asked memory.
+- Ranked `retrieve_decisions` gives own-text literals priority, recognizes release versions
+  at the end of paths, and distinguishes explicit single-segment paths from prose.
+- Ranked lookups reuse postings on read-only indexes and skip cache installation when SQLite
+  has little space for ordinary writes. Exact-session claims check only relevant evidence.
+- Portal Graph search reads matches and domain labels from one snapshot. Graph and Queue
+  display the matched record when a decision and a fact share an ID.
+
 ## [0.38.0] — 2026-12-03
 
 ### Changed (Contract change)
@@ -3700,7 +3715,8 @@ First public release.
   not claim that task-aware delivery causes better engineering outcomes or beats a baseline;
   that would need a controlled campaign that has not been run.
 
-[Unreleased]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.36.0...v0.36.1

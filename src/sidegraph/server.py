@@ -110,7 +110,7 @@ from .lexical import (
     analyse_query,
     literal_component_words,
 )
-from .lexical_generation import LexicalStamp
+from .lexical_generation import LexicalCacheKey
 from .retrieval import (
     _STANDING_SUPERSEDE_HINT,
     MEMORY_GUARD_LINE,
@@ -3319,14 +3319,14 @@ def match_query(
 
 _RANKED_BODY_RATIO = 0.85
 _RANKED_ROW_CAP = 6
-_lexical_caches: weakref.WeakKeyDictionary[Store, dict[bool, tuple[LexicalStamp, LexicalIndex]]] = (
-    weakref.WeakKeyDictionary()
-)
+_lexical_caches: weakref.WeakKeyDictionary[
+    Store, dict[bool, tuple[LexicalCacheKey, LexicalIndex]]
+] = weakref.WeakKeyDictionary()
 _lexical_caches_lock = threading.Lock()
 
 
 def _lexical_inputs(
-    store: Store, *, include_facts: bool, stamp: LexicalStamp | None
+    store: Store, *, include_facts: bool, stamp: LexicalCacheKey | None
 ) -> LexicalIndex | tuple[SearchDocument, ...]:
     """Collect immutable scoring inputs from the caller's verified read snapshot."""
     if stamp is not None:
@@ -3392,7 +3392,11 @@ def _ranked_query(
         hit.literal for row in candidates if (hit := evidence.get(_record_key(row))) is not None
     )
 
-    component_words = literal_component_words(query.text) if query.route == "literal" else ()
+    # A single-segment path needs a path hit, even after its basename is split.
+    single_path = "/" in query.literal_key and "/" not in query.literal_key.strip("./")
+    component_words = (
+        literal_component_words(query.text) if query.route == "literal" and not single_path else ()
+    )
     component_phrase = f" {' '.join(component_words)} "
 
     def holds(value: object) -> bool:
@@ -4136,15 +4140,8 @@ def retrieve_decisions(
             capture_legacy=capture_legacy,
         )
         if claims and full_ids:
-            supporting = store.facts_by_supported_decision()
-            full_ids = [
-                rid
-                for rid in full_ids
-                if not any(
-                    f.status == DecisionStatus.ACCEPTED and not is_expired(f.valid_to)
-                    for f in supporting.get(rid, ())
-                )
-            ]
+            supported = store.decisions_with_live_support(full_ids)
+            full_ids = [rid for rid in full_ids if rid not in supported]
         if not claims or _claim_sent(store, prefix, full_ids):
             break
         sent, claims = frozenset(), False

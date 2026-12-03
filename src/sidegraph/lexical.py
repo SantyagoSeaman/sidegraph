@@ -109,27 +109,41 @@ def _suffix_keys(key: str, separator: str) -> Iterator[str]:
         yield suffix
 
 
+def _version_prefix(key: str) -> str:
+    parts = key.split(".", 2)
+    prefix = ".".join(parts[:2])
+    return prefix if len(parts) == 3 and len(prefix) <= _KEY_CHARS else ""
+
+
 def _literal_keys(text: str, *, anchor: bool = False) -> Iterator[str]:
     normal = _normalise(text)
     for span in _spans(normal):
         key = _literal_key(span)
         yield key
+        path_span = "/" in span or "\\" in span
         if _VERSION.fullmatch(key):
-            parts = key.split(".", 2)
-            if len(parts) == 3 and len(prefix := ".".join(parts[:2])) <= _KEY_CHARS:
+            if path_span:
+                yield f"{key}/"
+            if prefix := _version_prefix(key):
                 yield prefix
             continue
         yield from _suffix_keys(key, "/")
         basename = key.rsplit("/", 1)[-1]
         # A directory-shaped query can use a path basename or a complete anchor name.
         # A bare word in a record field does not supply that evidence.
-        path_span = "/" in span or "\\" in span
         if (path_span or (anchor and span == normal)) and (
             basename == key or len(basename) < _KEY_CHARS
         ):
             yield f"{basename}/"
         if "." in basename:
-            yield from _suffix_keys(basename, ".")
+            if path_span and _VERSION.fullmatch(basename):
+                version = basename.removeprefix("v")
+                if len(version) <= _KEY_CHARS:
+                    yield version
+                if prefix := _version_prefix(version):
+                    yield prefix
+            else:
+                yield from _suffix_keys(basename, ".")
         for match in islice(_ISSUE.finditer(key), _SUFFIX_SEGMENTS):
             if match.end() - match.start() <= _KEY_CHARS:
                 yield match[0]
@@ -138,6 +152,8 @@ def _literal_keys(text: str, *, anchor: bool = False) -> Iterator[str]:
 def _stem(word: str) -> str:
     if not word.isascii() or not word.isalpha():
         return word
+    if word in ("caches", "caching", "cached"):
+        return "cache"
     if len(word) > 4 and word.endswith("ies"):
         word = word[:-3] + "y"
     elif len(word) > 4 and word.endswith(("sses", "ches", "shes", "xes", "zzes")):
@@ -145,6 +161,8 @@ def _stem(word: str) -> str:
     elif len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is", "as", "os")):
         word = word[:-1]
     for suffix in ("ation", "ing", "ed"):
+        if suffix == "ed" and word.endswith("eed"):
+            break
         if word.endswith(suffix) and len(word) - len(suffix) >= 4:
             root = word[: -len(suffix)]
             if root[-1] == root[-2] and root[-1] in "bdgklmnprt":
@@ -221,7 +239,11 @@ def analyse_query(raw: str) -> Query:
     literal = not plain and next(_spans(normal), None) == normal
     route: QueryRoute = "substring" if plain else "literal" if literal else "ranked"
     literal_key = _literal_key(normal) if literal else ""
-    if literal and normal.endswith(_PATH_SEPARATORS) and "/" not in literal_key:
+    if (
+        literal
+        and "/" not in literal_key
+        and (normal.startswith(("./", ".\\")) or normal.endswith(_PATH_SEPARATORS))
+    ):
         literal_key += "/"
     return Query(
         text,
@@ -326,7 +348,8 @@ class LexicalIndex:
                     anchor_only[key].add(term)
         exact = self._exact.get(query.primary_key, frozenset())
         literal = self._literal.get(query.literal_key, frozenset())
-        literal_anchors = literal - self._own_literal.get(query.literal_key, frozenset())
+        own_literal = self._own_literal.get(query.literal_key, frozenset())
+        literal_anchors = literal - own_literal
         return {
             key: Evidence(
                 scores[key],
@@ -342,7 +365,7 @@ class LexicalIndex:
                         and query.literal_key in _literal_keys(alias, anchor=True)
                     )
                 )
-                if key in anchor_only or key in literal_anchors
+                if key not in own_literal and (key in anchor_only or key in literal_anchors)
                 else (),
             )
             for key in scores.keys() | exact | literal

@@ -887,6 +887,10 @@ within `limit` and `budget_chars`. An omitted full match still blocks ranking. E
 suffix follows its legacy rows and puts proposals after other ranked rows. When the legacy
 reply omits `facts`, ranked facts are skipped. Counts, omission IDs, the hint and top-level
 `match` describe the legacy answer. Read both arrays, if present, even when `returned` is zero.
+Ranked matching treats an explicit single-segment path such as `./main` as a path.
+A version at the end of a path such as `refs/v1.2.3` supplies `1.2.3` and `1.2` as
+literal keys. When a record's own text holds a literal key, its anchors are unnecessary
+for that match.
 Use each ranked row's `compact` flag to tell a pointer (`true`) from a full body. Read a pointer
 in full by ID without `query`, with `retrieve_decisions` for a decision or `list_facts` for a
 fact. Ranked decisions honor existing `sent_earlier` claims and become pointers when the rule

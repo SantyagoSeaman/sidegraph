@@ -65,13 +65,13 @@ def test_session_start_emits_additional_context(tmp_path, monkeypatch, capsys):
     assert out["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert "get_task_context" in ctx
     assert ctx.split(f"\n\n{hooks.version_line()}", 1)[0] == (
+        "Before you search or read files to answer a question about this project or to "
+        'plan a change, call retrieve_decisions(query="…") with a few words that name the topic.\n'
         "Sidegraph is a plugin that keeps this project's decision graph: decisions, rejected "
         "alternatives and gotchas, anchored to the code and shared by sessions and agents. "
         "Use it to learn why things are the way they are before you change them, and to record "
         "what you learn.\n"
-        "Read: Before you search or read files to answer a question about this project or to "
-        'plan a change, call retrieve_decisions(query="…") with a few words that name the topic. '
-        "For files or symbols you are about to change, call get_task_context(files=[…]) with "
+        "Read: For files or symbols you are about to change, call get_task_context(files=[…]) with "
         'repo-relative paths, or get_task_context(entities=[{"name": "…"}]) when you know a '
         "symbol's name and not its file; there is no need to search for the path first. "
         "Before a non-trivial change, run the sidegraph check-plan skill if it is available.\n"
@@ -271,11 +271,18 @@ def test_session_start_instruction_orders_retrieve_decisions_before_the_search()
     you search or read files", and handed ``retrieve_decisions(query=…)`` as the call for a
     question or a plan, fifteen of eighteen did. So the instruction orders that call before
     the search for a question or a plan, and keeps ``get_task_context`` for the files and
-    symbols about to change, which a question does not name."""
+    symbols about to change, which a question does not name.
+
+    The clause is the first line. Given a bare file name, the agent asked memory first in 0 of
+    6 sessions with the clause below an introduction, and in 6 of 6 with it first (a private
+    sandbox corpus, 2026-12-03)."""
     text = " ".join(hooks.SESSION_START_INSTRUCTION.split())
-    assert (
-        "Read: Before you search or read files to answer a question about this project or to "
-        'plan a change, call retrieve_decisions(query="…")' in text
+    assert hooks.SESSION_START_INSTRUCTION.startswith(
+        "Before you search or read files to answer a question about this project or to "
+        'plan a change, call retrieve_decisions(query="…")'
+    )
+    assert hooks.SESSION_START_INSTRUCTION.index("\n") < hooks.SESSION_START_INSTRUCTION.index(
+        "Sidegraph is a plugin"
     )
     assert text.index("retrieve_decisions(query=") < text.index("get_task_context(")
     assert "For files or symbols you are about to change, call get_task_context(files=[…])" in text

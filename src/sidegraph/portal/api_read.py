@@ -4,7 +4,7 @@ import contextlib
 import hashlib
 import heapq
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from sidegraph.config import (
     repository_root,
 )
 from sidegraph.engine.reader import GraphifyReader
+from sidegraph.lexical import RecordKey
 from sidegraph.retrieval import (
     _domain_covers_file,
     _entity_in_domain,
@@ -31,6 +32,7 @@ from sidegraph.server import (
     _anchors_holding,
     _in_history,
     _list_facts_impl,
+    _record_key,
     _retrieve_decisions_impl,
     _searched_text,
     match_query,
@@ -299,28 +301,43 @@ def routes(ctx: PortalContext) -> list[Route]:
         query = request.query_params.get("q", "").strip()
         with ctx.request_store() as store:
             store.refresh_if_stale()
-            pool = _search_pool(store)
-            ids = [row["id"] for row in pool]
-            prefix = query.lower()
-            matching_ids = (
-                [
-                    record_id
-                    for record_id in (*ids, *(d.domain_id for d in store.iter_domains()))
-                    if record_id.lower().startswith(prefix)
-                ]
-                if len(prefix) >= 8
-                else []
-            )
+            reader = ctx.reader() if query else None
+            # Capture candidates, matching evidence and domain labels from one index view.
+            with store._lock:
+                store._conn.execute("BEGIN DEFERRED")
+                try:
+                    pool = _search_pool(store)
+                    prefix = query.lower()
+                    matching_ids = (
+                        [
+                            record_id
+                            for record_id in (
+                                *(row["id"] for row in pool),
+                                *(d.domain_id for d in store.iter_domains()),
+                            )
+                            if record_id.lower().startswith(prefix)
+                        ]
+                        if len(prefix) >= 8
+                        else []
+                    )
+                    matches, match = _query_matches(
+                        store, pool, query, include_history=_history_requested(request)
+                    )
+                    domains = _record_domains(store, reader) if matches else {}
+                    anchored_counts = Counter(
+                        row["id"] for row in pool if row["id"] in match.via_anchor
+                    )
+                    collisions = {rid for rid, count in anchored_counts.items() if count > 1}
+                    anchor_names = (
+                        store.anchor_names() if collisions or match.history_replacements else {}
+                    )
+                finally:
+                    store._conn.rollback()
             open_id = matching_ids[0] if len(matching_ids) == 1 else None
-            matches, match = _query_matches(
-                store, pool, query, include_history=_history_requested(request)
-            )
-            by_id = {row["id"]: row for row in pool}
-            domains = _record_domains(store, ctx.reader()) if matches else {}
-            history_anchors = store.anchor_names() if match.history_replacements else {}
+            by_id = {row["id"]: row for row in pool} if match.history_replacements else {}
+            matched_rows = [row for group in match._groups for row in group]
             hits = []
-            for record_id, words in matches[:limit]:
-                row = by_id[record_id]
+            for row, (record_id, words) in zip(matched_rows[:limit], matches[:limit], strict=True):
                 predecessors = match.history_replacements.get(record_id, [])
                 source = by_id[predecessors[0]] if predecessors else row
                 anchors = match.via_anchor.get(record_id, [])
@@ -328,7 +345,16 @@ def routes(ctx: PortalContext) -> list[Route]:
                     body = _searched_text(source)
                     missing = [word for word in words if word not in body]
                     if missing:
-                        anchors = _anchors_holding(history_anchors.get(source["id"], ()), missing)
+                        anchors = _anchors_holding(anchor_names.get(source["id"], ()), missing)
+                elif anchors:
+                    body = _searched_text(row)
+                    missing = [word for word in words if word not in body]
+                    names = (
+                        anchor_names.get(record_id, ())
+                        if record_id in collisions
+                        else tuple(anchors)
+                    )
+                    anchors = _anchors_holding(names, missing) if missing else []
                 fields = ("choice", "statement", "context", "rejected", "consequences", "source")
                 excerpts = [source[field] for field in fields if source.get(field)]
                 if predecessors and source.get("title"):
@@ -524,7 +550,6 @@ def routes(ctx: PortalContext) -> list[Route]:
             cold = store.get_meta(VOLATILE_STALE_KEY) == "1"
             domains = _record_domains(store, reader)
             pool = _search_pool(store)
-            by_id = {row["id"]: row for row in pool}
             # Classify proposed evidence from the same index snapshot as its parent.
             # Finish the read transaction before the heavier canonical and graph work.
             with store._lock:
@@ -560,12 +585,13 @@ def routes(ctx: PortalContext) -> list[Route]:
                         if entry.kind != "file" or entry.readable
                     ]
                 canonical = effective_bodies(inventory)
-            summaries: dict[str, contract.RecordRow] = {}
+            summaries: dict[RecordKey, contract.RecordRow] = {}
 
-            def summary(record_id: str) -> contract.RecordRow:
-                if record_id not in summaries:
-                    summaries[record_id] = _row(store, by_id[record_id], domains, index_cold=cold)
-                return summaries[record_id]
+            def summary(row: dict) -> contract.RecordRow:
+                key = _record_key(row)
+                if key not in summaries:
+                    summaries[key] = _row(store, row, domains, index_cold=cold)
+                return summaries[key]
 
             def item(record: Decision | Fact | Domain) -> dict:
                 if isinstance(record, Fact):
@@ -590,7 +616,7 @@ def routes(ctx: PortalContext) -> list[Route]:
                             digest = None
                         if digest is not None and digest == row["record_hash"]:
                             recommendation = {"verdict": row["verdict"], "reason": row["reason"]}
-                matches, _ = _query_matches(
+                _, match = _query_matches(
                     store, [r for r in pool if r["id"] != record_id], title, include_history=False
                 )
                 return {
@@ -600,7 +626,7 @@ def routes(ctx: PortalContext) -> list[Route]:
                         "anchors": _anchors(
                             store, record_id, reader, root, source_prefix, index_cold=cold
                         ),
-                        "similar": [summary(match_id) for match_id, _ in matches],
+                        "similar": [summary(row) for group in match._groups for row in group],
                     },
                 }
 

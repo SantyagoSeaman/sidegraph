@@ -1,6 +1,6 @@
 {
   "name": "sidegraph",
-  "version": "0.38.0",
+  "version": "0.39.0",
   "description": "The project's decision graph for AI coding agents: decisions, rejected alternatives and gotchas, anchored to your code. Ships the skills; add the MCP server by hand, see docs/integrations/kimi.md.",
   "homepage": "https://github.com/SantyagoSeaman/sidegraph",
   "license": "Apache-2.0",

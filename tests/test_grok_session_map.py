@@ -239,7 +239,8 @@ def test_t8b_a_long_global_mistake_map_is_cut_with_a_note(tmp_path, monkeypatch)
         monkeypatch.setattr(server, "_store", store)
         text = mcp_entry._grok_session_map()
     assert text is not None
-    assert text.startswith("Sidegraph is a plugin that keeps this project's decision graph")
+    assert text.startswith("Before you search or read files to answer a question")
+    assert "Sidegraph is a plugin that keeps this project's decision graph" in text
     assert "call supersede_decision when a record became false." in text
     assert "If a tool is listed only by name, load it first." in text
     assert "- [gotcha] Global rule" in text

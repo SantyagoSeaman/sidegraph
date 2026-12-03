@@ -24,6 +24,9 @@ class LexicalStamp(NamedTuple):
     generation: str
 
 
+type LexicalCacheKey = LexicalStamp | tuple[int, int]
+
+
 def _json(row: str, path: str) -> str:
     return f"CASE WHEN json_valid({row}.data) THEN json_extract({row}.data, '$.{path}') END"
 

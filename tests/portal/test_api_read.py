@@ -69,6 +69,121 @@ def test_search_equals_tool_order(portal_ctx, portal_client) -> None:
             assert all(hit.match["words"] == ["retry", "bound"] for hit in hits)
 
 
+def test_search_uses_the_matching_row_when_a_decision_and_fact_share_an_id(
+    portal_ctx, portal_client
+) -> None:
+    ctx = portal_ctx()
+    with Store(ctx.store_path) as store:
+        decision = store.add_decision(_decision("Quartz caches"))
+        store.add_fact(_fact("Unrelated observation", id=decision.id))
+
+    with portal_client(ctx) as client:
+        response = client.get("/api/search", params={"q": "quartz"})
+        (hit,) = contract.SearchResult.model_validate(response.json()).hits
+        assert (hit.id, hit.type, hit.title) == (decision.id, "decision", "Quartz caches")
+
+
+def test_search_shows_each_matching_anchor_when_records_share_an_id(portal_ctx, portal_client):
+    ctx = portal_ctx()
+    with Store(ctx.store_path) as store:
+        decision = store.add_decision(_decision("Quartz"))
+        store.add_fact(_fact("Coral", id=decision.id))
+        for name in ("QuartzHandler", "CoralHandler"):
+            entity = store.upsert_entity(Entity(canonical_name=name))
+            store.add_binding(
+                AnchorBinding(record_id=decision.id, entity_id=entity.entity_id, tier=0)
+            )
+
+    with portal_client(ctx) as client:
+        response = client.get("/api/search", params={"q": "quartz coral"})
+        hits = contract.SearchResult.model_validate(response.json()).hits
+        assert {hit.type: hit.match["via_anchor"] for hit in hits} == {
+            "decision": "CoralHandler",
+            "fact": "QuartzHandler",
+        }
+
+
+def test_search_loads_graph_without_blocking_a_writer(portal_ctx, portal_client, monkeypatch):
+    from sidegraph import store as store_module
+
+    monkeypatch.setattr(store_module, "INDEX_JOURNAL_PRAGMA", "PRAGMA journal_mode=TRUNCATE")
+    ctx = portal_ctx()
+    with Store(ctx.store_path, busy_timeout_seconds=0) as writer, portal_client(ctx) as client:
+        writer.add_decision(_decision("Quartz"))
+
+        def reader(_ctx):
+            writer.set_meta("concurrent", "written")
+            return None
+
+        monkeypatch.setattr(type(ctx), "reader", reader)
+        response = client.get("/api/search", params={"q": "quartz"})
+        assert response.status_code == 200
+        assert writer.get_meta("concurrent") == "written"
+
+
+def test_queue_summarizes_the_matching_type_when_two_records_share_an_id(
+    portal_ctx, portal_client
+) -> None:
+    ctx = portal_ctx()
+    with Store(ctx.store_path) as store:
+        decision = store.add_decision(_decision("Quartz caches"))
+        store.add_fact(_fact("Coral storage", id=decision.id))
+        store.add_decision(_decision("Quartz caches", status="proposed"))
+        store.add_decision(_decision("Coral storage", status="proposed"))
+
+    with portal_client(ctx) as client:
+        response = client.get("/api/queue")
+        queue = contract.Queue.model_validate(response.json())
+        similar = {
+            item.record.title: [(row.id, row.type) for row in item.signals["similar"]]
+            for item in queue.decisions
+        }
+        assert similar == {
+            "Quartz caches": [(decision.id, "decision")],
+            "Coral storage": [(decision.id, "fact")],
+        }
+
+
+def test_search_reads_candidates_and_domains_from_the_same_snapshot(
+    portal_ctx, portal_client, monkeypatch
+) -> None:
+    from sidegraph import store as store_module
+    from sidegraph.portal import api_read
+
+    monkeypatch.setattr(store_module, "INDEX_JOURNAL_PRAGMA", "PRAGMA journal_mode=WAL")
+    ctx = portal_ctx()
+    search_pool = api_read._search_pool
+
+    with Store(ctx.store_path) as writer, portal_client(ctx) as client:
+        decision = writer.add_decision(_decision("search snapshot", status="proposed"))
+        domain = writer.add_domain(_domain())
+        writer.ratify_domains(accept=[domain.domain_id], actor="Owner")
+        entity = writer.upsert_entity(
+            Entity(kind="abstract", canonical_name=f"domain:{domain.slug}")
+        )
+        wrote = False
+
+        def commit_after_pool(store):
+            nonlocal wrote
+            rows = search_pool(store)
+            if not wrote:
+                wrote = True
+                with writer._mutation():
+                    writer.ratify(decision.id, actor="Owner")
+                    writer.add_binding(
+                        AnchorBinding(record_id=decision.id, entity_id=entity.entity_id, tier=0)
+                    )
+            return rows
+
+        monkeypatch.setattr(api_read, "_search_pool", commit_after_pool)
+        first = client.get("/api/search", params={"q": "search snapshot"})
+        second = client.get("/api/search", params={"q": "search snapshot"})
+        (before,) = contract.SearchResult.model_validate(first.json()).hits
+        (after,) = contract.SearchResult.model_validate(second.json()).hits
+        assert (before.status, before.domains) == ("proposed", [])
+        assert (after.status, after.domains) == ("accepted", [domain.slug])
+
+
 def test_search_includes_regulated_proposals(portal_ctx, portal_client, monkeypatch) -> None:
     monkeypatch.setenv("SIDEGRAPH_UNRATIFIED", "off")
     ctx = portal_ctx()
