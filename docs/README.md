@@ -15,7 +15,8 @@ Start with the task you have now. [llms.txt](llms.txt) is the flat index for an 
 3. For desktop coding, use the [desktop guide](integrations/desktop-apps.md). Use the recommended host path for [Claude Code](getting-started/claude-code-setup.md),
    [Codex](getting-started/codex-setup.md) or [Grok Build](integrations/grok.md), or the narrower
    paths for [OpenCode V2](../.opencode/INSTALL.md) (MCP and skills) and
-   [Muse](integrations/muse.md) (MCP, skills, the session map and a subagent brief) and
+   [Muse](integrations/muse.md) (MCP, skills, the session map and a subagent brief),
+   [Antigravity CLI](integrations/antigravity.md) (MCP, skills and the session map) and
    [Kimi Code](integrations/kimi.md) (skills, and MCP added by hand).
 4. Run the [four-case verification checklist](guides/verifying-your-setup.md).
 
@@ -74,4 +75,4 @@ it is optional background on evidence, limits, and repository fit.
 - [Privacy](privacy.md)
 - Integrations: [Desktop coding surfaces](integrations/desktop-apps.md), [Claude Code](integrations/claude-code.md),
   [Codex](integrations/codex.md), [OpenCode V2](integrations/opencode.md),
-  [Muse](integrations/muse.md), [Kimi Code](integrations/kimi.md), [Grok Build](integrations/grok.md), [Graphify](integrations/graphify.md)
+  [Muse](integrations/muse.md), [Antigravity CLI](integrations/antigravity.md), [Kimi Code](integrations/kimi.md), [Grok Build](integrations/grok.md), [Graphify](integrations/graphify.md)

@@ -17,7 +17,7 @@ from pathlib import Path
 from ..gitenv import run_git
 
 REPO_ROOT_FLAG = "--repo-root"
-HOST_FAMILIES = frozenset({"claude", "codex", "muse", "grok"})
+HOST_FAMILIES = frozenset({"claude", "codex", "muse", "grok", "antigravity"})
 
 
 def host_family() -> str:

@@ -18,6 +18,9 @@ Host seam. The MCP server process learns its session from its host, with no stor
   the hook side keys that session by the same id (measured on Grok Build 1.0.70). A subagent
   reuses its parent's server, so its MCP calls are attributed to the parent, while its own
   hooks carry its own id: the request names no child id to recover it from.
+- Antigravity CLI (``"antigravity-client"``): ``antigravity.google/conversation_id`` in the
+  request ``_meta``, the same id the SessionStart hook receives as ``conversationId``
+  (measured on agy 1.5.24).
 - Anything else (an MCP-only client): no identity and no family. An env id is trusted only
   together with the client name, because a child process inherits its parent's: a Grok started
   from a Claude shell carries ``CLAUDE_CODE_SESSION_ID``, and the reverse.
@@ -42,6 +45,9 @@ CLAUDE_FAMILY = "claude"
 CODEX_FAMILY = "codex"
 GROK_CLIENT_PREFIX = "grok-shell-"
 GROK_FAMILY = "grok"
+ANTIGRAVITY_CLIENT = "antigravity-client"
+ANTIGRAVITY_FAMILY = "antigravity"
+ANTIGRAVITY_CONVERSATION_KEY = "antigravity.google/conversation_id"
 _CLAUDE_ENV = "CLAUDE_CODE_SESSION_ID"
 _GROK_ENV = "GROK_SESSION_ID"
 MCP_CALLER_KEY_PREFIX = "mcp_caller:"
@@ -108,6 +114,10 @@ def hint_for(
             return SessionHint(thread_id, CODEX_FAMILY, agent=None, agent_exact=True)
     if isinstance(client_name, str) and client_name.startswith(GROK_CLIENT_PREFIX):
         return SessionHint(_text(env.get(_GROK_ENV)), GROK_FAMILY)
+    if client_name == ANTIGRAVITY_CLIENT:
+        return SessionHint(
+            _text((meta or {}).get(ANTIGRAVITY_CONVERSATION_KEY)), ANTIGRAVITY_FAMILY
+        )
     return SessionHint(None, None)
 
 

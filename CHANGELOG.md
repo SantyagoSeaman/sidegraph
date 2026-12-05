@@ -7,6 +7,20 @@ interfaces, exactly, and what each one promises: [`docs/reference/stability.md`]
 
 ## [Unreleased]
 
+## [0.40.0] — 2026-12-05
+
+### Added
+
+- Antigravity CLI (`agy`) plugin: `agy plugin install` from the repository gives the agent the
+  MCP server, the shared skills and the SessionStart memory map. The MCP server finds the
+  project through the workspace folder agy reports, and its calls are attributed to the agy
+  conversation. See `docs/integrations/antigravity.md`.
+
+### Fixed
+
+- A Portal search with no hits no longer loads the code graph: the graph is read only when
+  there is a hit to label with its domains. Since 0.39.0 every non-empty search loaded it.
+
 ## [0.39.0] — 2026-12-03
 
 ### Fixed
@@ -3715,7 +3729,8 @@ First public release.
   not claim that task-aware delivery causes better engineering outcomes or beats a baseline;
   that would need a controlled campaign that has not been run.
 
-[Unreleased]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.36.1...v0.37.0

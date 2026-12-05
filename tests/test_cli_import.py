@@ -1512,7 +1512,7 @@ def test_cli_import_docs_rejected_record_carries_valid_to(tmp_path, capsys):
 
 
 def test_cli_import_docs_dry_run_does_not_perform_the_status_flip(tmp_path, capsys):
-    """Review R2-1: the flip branch used to write BEFORE the dry-run check, so a dry run
+    """The flip branch used to write BEFORE the dry-run check, so a dry run
     performed the supersession — unrecoverably, the store being append-only — and the
     human's go/no-go gate in the import-adrs skill was reporting work already done."""
     graph = _write_graph(tmp_path, "g.json", _DOC_MENTION_GRAPH)
@@ -1534,7 +1534,7 @@ def test_cli_import_docs_dry_run_does_not_perform_the_status_flip(tmp_path, caps
 
 
 def test_cli_import_docs_flipped_successor_carries_anchors(tmp_path, capsys):
-    """Review R2-2: written outside the normal path the successor had zero bindings, so a
+    """Written outside the normal path the successor had zero bindings, so a
     record that exists in the store surfaces nowhere — worse than not importing it."""
     graph = _write_graph(tmp_path, "g.json", _DOC_MENTION_GRAPH)
     db = tmp_path / "t.db"
@@ -1552,13 +1552,13 @@ def test_cli_import_docs_flipped_successor_carries_anchors(tmp_path, capsys):
 
 
 def test_cli_import_docs_un_rejecting_a_doc_revives_it(tmp_path, capsys):
-    """Review R3-1: handling only accepted→rejected left the mirror hole. Once rejected
+    """Handling only accepted→rejected left the mirror hole. Once rejected
     records became visible to the ref lookup, a doc un-rejected back to `accepted` matched on
     content and was skipped FOREVER: the corpus says adopted, the store keeps saying refused.
     The revival keeps the refusal as history without an illegal rejected -> superseded
-    transition (review ask 3) and without linking it (only a live head can be superseded),
-    reports `imported 1, superseded 0` (review R5-1: the `supersedable` keying regressed
-    three rounds in five), and is itself idempotent."""
+    transition and without linking it (only a live head can be superseded),
+    reports `imported 1, superseded 0` (the `supersedable` keying regressed
+    three times before), and is itself idempotent."""
     graph = _write_graph(tmp_path, "g.json", _DOC_MENTION_GRAPH)
     db = tmp_path / "t.db"
     body = "# Submit path\n\n## Context\n\nc\n\n## Decision\n\nCalls `submit_order` on success.\n"
@@ -1609,7 +1609,7 @@ def test_cli_import_docs_status_close_survives_lost_anchors(tmp_path, capsys):
 
 
 def test_cli_import_docs_status_round_trip_is_tracked_every_time(tmp_path, capsys):
-    """Review R4-1: preferring the content match whose status AGREES with the source made
+    """Preferring the content match whose status AGREES with the source made
     `needs_status_change` false by construction — a re-rejection after a revival selected
     the OLD rejected record and never looked at the open accepted one, so the store kept
     asserting an adoption the corpus had retracted, permanently. The live record's state is
@@ -1641,7 +1641,7 @@ def test_cli_import_docs_status_round_trip_is_tracked_every_time(tmp_path, capsy
 
 
 def test_cli_import_docs_edited_and_flipped_with_dead_anchors_still_closes(tmp_path, capsys):
-    """Review R4-2: inheritance keyed on a CONTENT match was unreachable when the doc was
+    """Inheritance keyed on a CONTENT match was unreachable when the doc was
     edited and flipped at once — no match, so the false claim survived behind the same
     misleading cwd warning. The donor is found by ref now. A plain content edit with dead
     anchors is still `skipped_unanchorable`: only a write that changes what the store
@@ -1675,7 +1675,7 @@ def test_cli_import_docs_edited_and_flipped_with_dead_anchors_still_closes(tmp_p
 
 
 def test_cli_import_docs_propose_flip_skips_a_pending_proposal(tmp_path, capsys):
-    """Review R3-2, under the supersession invariant: a pending proposal cannot be superseded,
+    """Under the supersession invariant, a pending proposal cannot be superseded,
     so a doc flipped to `rejected` while its record is still proposed is skipped, with the
     reason in the output, and the proposal is left for a human to drop or ratify."""
     graph = _write_graph(tmp_path, "g.json", _DOC_MENTION_GRAPH)

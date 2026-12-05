@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "sidegraph": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "sidegraph==0.40.0",
+        "--python",
+        "3.13",
+        "sidegraph-mcp",
+        "--repo-root"
+      ],
+      "env": {
+        "SIDEGRAPH_HOST": "antigravity"
+      }
+    }
+  }
+}

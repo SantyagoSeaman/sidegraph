@@ -23,17 +23,21 @@ from ..server import prepare_reader
 from ..store import Store, _has_existing_store
 from ..store_layout import refuse_outside_store_link
 from . import hooks, mcp_entry, subagent
-from .project_anchor import HOST_FAMILIES, claude_project_root
+from .project_anchor import claude_project_root
 
 type HookEvent = Literal[
     "session_start", "pre_tool_use", "agent_brief", "subagent_start", "stop", "mcp_instructions"
 ]
 
+# The Portal's host families. Antigravity CLI wires SessionStart too, but the Portal does not
+# model that host yet, so it is left out here until the Agent view learns it.
+_PORTAL_FAMILIES = frozenset({"claude", "codex", "grok", "muse"})
+
 WIRED_ON: dict[str, frozenset[str]] = {
-    "session_start": HOST_FAMILIES,
+    "session_start": _PORTAL_FAMILIES,
     "pre_tool_use": frozenset({"claude", "grok"}),
     "agent_brief": frozenset({"claude", "grok"}),
-    "subagent_start": HOST_FAMILIES,
+    "subagent_start": _PORTAL_FAMILIES,
     "stop": frozenset({"claude", "codex", "grok"}),
     "mcp_instructions": frozenset({"grok"}),
 }

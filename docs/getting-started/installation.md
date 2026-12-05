@@ -267,6 +267,7 @@ separately. Use your host's update recipe after a release, then start a new sess
 | Codex view of the ChatGPT desktop app | yes: hooks trusted through the CLI in the verified route | macOS |
 | Grok Build | yes: hooks, capture reminders, context on reads; the session map through the MCP server | macOS |
 | Muse | partly: session map and subagent brief, after you approve them | macOS |
+| Antigravity CLI | partly: the session map | macOS |
 | Kimi Code | no: skills, and MCP added by hand | macOS |
 | OpenCode V2 | no: MCP and skills | macOS |
 
@@ -386,6 +387,18 @@ muse plugins approve sidegraph
 
 Installation, update, MCP approval, the session map and the subagent brief were checked on
 Muse 1.4.14 on macOS; Windows is not checked. See the [Muse guide](../integrations/muse.md).
+
+### Antigravity CLI
+
+Skills, MCP tools and the session map from one install; no context on reads, no subagent brief
+and no capture reminder. Install it once for every project:
+
+```bash
+agy plugin install https://github.com/SantyagoSeaman/sidegraph/tree/main/plugin/sidegraph
+```
+
+Then start a new conversation from the project directory and call `list_domains()`. To update,
+run the same command after a release. See the [Antigravity CLI guide](../integrations/antigravity.md).
 
 ### Kimi Code
 

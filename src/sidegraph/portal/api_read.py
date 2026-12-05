@@ -113,6 +113,31 @@ def _query_matches(
     return [(record_id, match.words) for record_id in match.full] or match.partial, match
 
 
+def _search_capture(
+    store: Store, query: str, *, include_history: bool
+) -> tuple[list[dict], list[str], list[tuple[str, list[str]]], QueryMatch, set[str], dict]:
+    """Read one search's candidates, matching evidence and anchor names (caller pins the view)."""
+    pool = _search_pool(store)
+    prefix = query.lower()
+    matching_ids = (
+        [
+            record_id
+            for record_id in (
+                *(row["id"] for row in pool),
+                *(d.domain_id for d in store.iter_domains()),
+            )
+            if record_id.lower().startswith(prefix)
+        ]
+        if len(prefix) >= 8
+        else []
+    )
+    matches, match = _query_matches(store, pool, query, include_history=include_history)
+    anchored_counts = Counter(row["id"] for row in pool if row["id"] in match.via_anchor)
+    collisions = {rid for rid, count in anchored_counts.items() if count > 1}
+    anchor_names = store.anchor_names() if collisions or match.history_replacements else {}
+    return pool, matching_ids, matches, match, collisions, anchor_names
+
+
 def _row(
     store: Store, row: dict, domains: dict[str, list[str]], *, index_cold: bool
 ) -> contract.RecordRow:
@@ -299,40 +324,39 @@ def routes(ctx: PortalContext) -> list[Route]:
         if limit is not None and limit < 1:
             return _error("invalid", "Expected a positive search limit.", field="limit")
         query = request.query_params.get("q", "").strip()
+        include_history = _history_requested(request)
         with ctx.request_store() as store:
             store.refresh_if_stale()
-            reader = ctx.reader() if query else None
-            # Capture candidates, matching evidence and domain labels from one index view.
+            # Capture candidates, matching evidence and domain labels from one index view. The
+            # graph loads outside any read transaction, and only once there is a hit to label:
+            # a search with no hits never loads it. A graph that does load labels the hits in a
+            # second view, which captures again if the store changed in between.
+            view = store.lexical_read_version()
             with store._lock:
                 store._conn.execute("BEGIN DEFERRED")
                 try:
-                    pool = _search_pool(store)
-                    prefix = query.lower()
-                    matching_ids = (
-                        [
-                            record_id
-                            for record_id in (
-                                *(row["id"] for row in pool),
-                                *(d.domain_id for d in store.iter_domains()),
-                            )
-                            if record_id.lower().startswith(prefix)
-                        ]
-                        if len(prefix) >= 8
-                        else []
+                    # BEGIN DEFERRED alone does not pin the database.
+                    store._conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+                    pool, matching_ids, matches, match, collisions, anchor_names = _search_capture(
+                        store, query, include_history=include_history
                     )
-                    matches, match = _query_matches(
-                        store, pool, query, include_history=_history_requested(request)
-                    )
-                    domains = _record_domains(store, reader) if matches else {}
-                    anchored_counts = Counter(
-                        row["id"] for row in pool if row["id"] in match.via_anchor
-                    )
-                    collisions = {rid for rid, count in anchored_counts.items() if count > 1}
-                    anchor_names = (
-                        store.anchor_names() if collisions or match.history_replacements else {}
-                    )
+                    labelled = not matches or not query or ctx.graph_path is None
+                    domains = _record_domains(store, None) if matches and labelled else {}
                 finally:
                     store._conn.rollback()
+            reader = ctx.reader() if matches and query else None
+            if reader is not None or not labelled:
+                with store._lock:
+                    store._conn.execute("BEGIN DEFERRED")
+                    try:
+                        store._conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+                        if store.lexical_read_version() != view:
+                            pool, matching_ids, matches, match, collisions, anchor_names = (
+                                _search_capture(store, query, include_history=include_history)
+                            )
+                        domains = _record_domains(store, reader) if matches else {}
+                    finally:
+                        store._conn.rollback()
             open_id = matching_ids[0] if len(matching_ids) == 1 else None
             by_id = {row["id"]: row for row in pool} if match.history_replacements else {}
             matched_rows = [row for group in match._groups for row in group]

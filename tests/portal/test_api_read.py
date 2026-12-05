@@ -144,6 +144,65 @@ def test_queue_summarizes_the_matching_type_when_two_records_share_an_id(
         }
 
 
+def test_search_requests_the_graph_only_for_a_hit(portal_ctx, portal_client, monkeypatch):
+    """A search with no hits has nothing to label with domains, so it never loads the graph."""
+    from sidegraph.portal.context import PortalContext
+
+    ctx = portal_ctx()
+    with Store(ctx.store_path) as store:
+        store.add_decision(_decision("Quartz"))
+    calls: list[str] = []
+
+    def reader(_ctx):
+        calls.append("reader")
+        return None
+
+    monkeypatch.setattr(PortalContext, "reader", reader)
+    with portal_client(ctx) as client:
+        response = client.get("/api/search", params={"q": "zirconium"})
+        assert response.status_code == 200
+        assert contract.SearchResult.model_validate(response.json()).hits == []
+        assert calls == []
+        response = client.get("/api/search", params={"q": "quartz"})
+        assert len(contract.SearchResult.model_validate(response.json()).hits) == 1
+        assert calls == ["reader"]
+
+
+def test_search_labels_hits_with_a_loaded_graph_from_one_view(
+    portal_ctx, portal_client, monkeypatch, tmp_path
+) -> None:
+    """A write between the unlabelled view and the graph load makes the search capture again."""
+    from sidegraph import store as store_module
+    from sidegraph.portal.context import PortalContext
+    from tests.graph_fixtures import reader_of
+
+    monkeypatch.setattr(store_module, "INDEX_JOURNAL_PRAGMA", "PRAGMA journal_mode=WAL")
+    graph = reader_of(tmp_path)
+    ctx = portal_ctx(graph_path=graph.path)
+    original = PortalContext.reader
+
+    with Store(ctx.store_path) as writer, portal_client(ctx) as client:
+        decision = writer.add_decision(_decision("search snapshot", status="proposed"))
+        domain = writer.add_domain(_domain())
+        writer.ratify_domains(accept=[domain.domain_id], actor="Owner")
+        entity = writer.upsert_entity(
+            Entity(kind="abstract", canonical_name=f"domain:{domain.slug}")
+        )
+
+        def write_then_read(self):
+            with writer._mutation():
+                writer.ratify(decision.id, actor="Owner")
+                writer.add_binding(
+                    AnchorBinding(record_id=decision.id, entity_id=entity.entity_id, tier=0)
+                )
+            return original(self)
+
+        monkeypatch.setattr(PortalContext, "reader", write_then_read)
+        response = client.get("/api/search", params={"q": "search snapshot"})
+        (hit,) = contract.SearchResult.model_validate(response.json()).hits
+        assert (hit.status, hit.domains) == ("accepted", [domain.slug])
+
+
 def test_search_reads_candidates_and_domains_from_the_same_snapshot(
     portal_ctx, portal_client, monkeypatch
 ) -> None:

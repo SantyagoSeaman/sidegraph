@@ -870,7 +870,8 @@ def session_host_checks(
     location: StoreLocation, host_family: str | None = None
 ) -> tuple[Check, ...]:
     """``host_checks`` for the SessionStart hook. ``plugin-off-in-subdirectories`` reads Claude
-    Code's settings files, so a Muse or Grok session leaves it out; ``sidegraph-doctor`` keeps it.
+    Code's settings files, so a Muse, Grok or Antigravity session leaves it out;
+    ``sidegraph-doctor`` keeps it.
     see design/superpowers/specs/2026-10-28-muse-hooks-design.md (Host seam changes)
     """
     if host_family is None:
@@ -878,7 +879,7 @@ def session_host_checks(
         host_family = _host_family()
     else:
         checks = host_checks(location, host_family=host_family)
-    if host_family in ("muse", "grok"):
+    if host_family in ("muse", "grok", "antigravity"):
         return tuple(check for check in checks if check.id != "plugin-off-in-subdirectories")
     return checks
 

@@ -448,7 +448,7 @@ def graph_path_for_store(graph_path: str | Path, store_path: str | Path) -> Path
     An absent path without that suffix (a new store directory such as ``.sidegraph/nested``) is a
     directory-to-be, not a legacy file.
 
-    A name check on ".sidegraph" was tried and rejected (review R2-4): ``--db mystore`` is a
+    A name check on ".sidegraph" was tried and rejected: ``--db mystore`` is a
     supported invocation, and a name check resolved such a store's root to itself, silently
     disabling this for anyone not on the default directory name — the exact "dead while
     looking alive" failure this helper exists to avoid.

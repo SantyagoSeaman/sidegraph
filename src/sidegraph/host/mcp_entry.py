@@ -18,10 +18,12 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import unquote, urlparse
 
 import anyio
 import mcp.types as mt
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 
@@ -39,14 +41,16 @@ from ..hot_index import GET_META_SQL
 from ..schema import Decision
 from ..store import _has_existing_store
 from ..store_layout import refuse_outside_store_link, symlinked_internals
+from ..tool_rate_limit import ToolCallRateLimit
 from . import session_identity as bridge
 from .claude_settings import RATIFY_POLICY_ENV_VAR, current_ratify_policy
 from .project_anchor import (  # noqa: F401  (REPO_ROOT_FLAG is re-exported)
     REPO_ROOT_FLAG,
     anchor_to_project,
+    host_family,
     take_repo_root_flag,
 )
-from .session_identity import GROK_CLIENT_PREFIX, hint_for, stamp_keys_of
+from .session_identity import ANTIGRAVITY_CLIENT, GROK_CLIENT_PREFIX, hint_for, stamp_keys_of
 
 # How long the Grok session map may take before ``initialize`` is answered without it.
 GROK_MAP_TIMEOUT_SECONDS = 2.0
@@ -334,9 +338,103 @@ class _GrokSessionMap(Middleware):
         return await call_next(context)
 
 
+def _root_directory(uri: object) -> str | None:
+    """The local directory a ``file://`` root names, or ``None`` for anything else."""
+    try:
+        parsed = urlparse(str(uri))
+        if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
+            return None
+        path = unquote(parsed.path)
+        return path if os.path.isabs(path) and os.path.isdir(path) else None
+    except Exception:  # noqa: BLE001 - a surprise in a root resolves to "no root"
+        return None
+
+
+# How long one ``roots/list`` request may take before the tool call is refused.
+ROOTS_TIMEOUT_SECONDS = 5.0
+_NO_WORKSPACE = (
+    "Sidegraph could not learn the workspace folder from Antigravity (the MCP roots request "
+    "failed or named no local folder), so it does not know which project's store to use. "
+    "Start agy from inside the project and try again."
+)
+
+
+def _client_name(context: MiddlewareContext[Any]) -> str | None:
+    """The client's name, or ``None`` for a call with no transport session (a direct call)."""
+    try:
+        return _request_facts(context)[0]
+    except Exception:  # noqa: BLE001 - no session means not an Antigravity client
+        return None
+
+
+class _AnchorToRoots(Middleware):
+    """Antigravity CLI: move the process to the project the client names as its MCP root.
+
+    agy 1.5.24 starts a plugin's MCP server in the plugin's own folder and passes no project
+    path in its environment, so ``--repo-root`` anchors to the plugin folder (or to the
+    repository that holds it) and the server would read the wrong store. The client does answer
+    ``roots/list`` with the workspace folder (measured 2026-12-05). Every tool call of an
+    ``antigravity-client`` session waits on one lock until the process has anchored to the first
+    ``file://`` root that is an existing directory; then the project's committed ratify policy
+    is applied for that project. Until a lookup succeeds, a call is refused with a clear error
+    rather than answered from the launch directory, and the next call asks again. Other clients
+    pass straight through.
+    """
+
+    def __init__(self) -> None:
+        self._anchored = False
+        self._lock = anyio.Lock()
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        if not self._anchored and _client_name(context) == ANTIGRAVITY_CLIENT:
+            async with self._lock:
+                if not self._anchored:
+                    self._anchored = await self._anchor(context)
+            if not self._anchored:
+                raise ToolError(_NO_WORKSPACE)
+        return await call_next(context)
+
+    @staticmethod
+    async def _anchor(context: MiddlewareContext[mt.CallToolRequestParams]) -> bool:
+        """Anchor to the first usable root; say whether it happened. Never raises."""
+        fastmcp_context = context.fastmcp_context
+        if fastmcp_context is None or server._store is not None:
+            return False
+        roots: list[Any] = []
+        try:
+            with anyio.move_on_after(ROOTS_TIMEOUT_SECONDS):
+                roots = list(await fastmcp_context.list_roots())
+        except Exception:  # noqa: BLE001 - a failed lookup refuses the call, never crashes it
+            return False
+        for root in roots:
+            directory = _root_directory(getattr(root, "uri", None))
+            if directory is None:
+                continue
+            try:
+                os.chdir(directory)
+            except OSError:
+                continue
+            anchor_to_project()
+            with suppress(Exception):
+                apply_project_ratify_policy()
+            return True
+        return False
+
+
 def install(mcp: FastMCP) -> None:
-    """The ``prepare`` step: add the session-binding middleware, and the Grok session map
-    (a workaround, see :class:`_GrokSessionMap`)."""
+    """The ``prepare`` step: anchor an Antigravity session to its MCP root (see
+    :class:`_AnchorToRoots`), add the session-binding middleware, and the Grok session map
+    (a workaround, see :class:`_GrokSessionMap`). The root anchor goes right after the rate
+    limiter, which must still refuse a call at once, and ahead of the rest of the server's own
+    middleware, whose write gate already looks for a store."""
+    limiter = next(
+        (i for i, m in enumerate(mcp.middleware) if isinstance(m, ToolCallRateLimit)), -1
+    )
+    mcp.middleware.insert(limiter + 1, _AnchorToRoots())
     mcp.add_middleware(_BindSession())
     mcp.add_middleware(_GrokSessionMap())
 
@@ -377,7 +475,10 @@ def main() -> None:
     """Console-script entry point (``sidegraph-mcp``)."""
     if take_repo_root_flag(sys.argv):
         anchor_to_project()
-    apply_project_ratify_policy()
+    # An Antigravity server starts in the plugin folder: the project's policy is applied only
+    # once its MCP root is known (see _AnchorToRoots), never the installation repository's.
+    if host_family() != "antigravity":
+        apply_project_ratify_policy()
     server.main(prepare=install)
 
 

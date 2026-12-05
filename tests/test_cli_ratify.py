@@ -487,7 +487,7 @@ def test_cli_ratify_prints_the_overbroad_path_rule_like_mcp_does(tmp_path, monke
 
 
 def test_ratify_reader_resolves_the_project_root_across_store_layouts(tmp_path):
-    """Review R2-4: a name check on ".sidegraph" resolved a custom store directory's root
+    """A name check on ".sidegraph" resolved a custom store directory's root
     to ITSELF, silently disabling the immediate resolve for anyone not on the default
     directory name — `--db mystore` is a supported invocation. The rule is structural: the
     root is the store path's parent, one level further only for a legacy single FILE

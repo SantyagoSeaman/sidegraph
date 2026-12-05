@@ -1,0 +1,11 @@
+{
+  "sidegraph": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 antigravity/session_start.py",
+        "timeout": 60
+      }
+    ]
+  }
+}
