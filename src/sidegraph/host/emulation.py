@@ -127,7 +127,7 @@ def _session_start_text(
         except Exception:
             pass  # As in SessionStart, an unavailable check must not cost the map.
         return _session_answer_text(
-            hooks._render_session_start(sections, status, notices)
+            hooks._render_session_start(sections, status, notices, host_family)
         ), prepared
 
 

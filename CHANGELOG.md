@@ -7,6 +7,15 @@ interfaces, exactly, and what each one promises: [`docs/reference/stability.md`]
 
 ## [Unreleased]
 
+## [0.41.0] — 2026-12-09
+
+### Added
+
+- Experimental, off by default: a memory helper agent in the Claude Code plugin. With
+  `SIDEGRAPH_MEMORY_HELPER=on`, the agent starts `sidegraph:memory-helper` before it changes code.
+  The helper searches the decision graph in its own context and returns at most two rules. See
+  `docs/integrations/claude-code.md`.
+
 ## [0.40.0] — 2026-12-05
 
 ### Added
@@ -3729,7 +3738,8 @@ First public release.
   not claim that task-aware delivery causes better engineering outcomes or beats a baseline;
   that would need a controlled campaign that has not been run.
 
-[Unreleased]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/SantyagoSeaman/sidegraph/compare/v0.37.0...v0.38.0

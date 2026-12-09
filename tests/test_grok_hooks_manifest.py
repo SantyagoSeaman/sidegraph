@@ -143,8 +143,9 @@ def test_t10_the_manifest_points_grok_at_its_hooks_file() -> None:
         "classification",
     } <= claude.keys()
     assert (_PLUGIN / claude["icon"]).is_file()
+    # The memory helper agent is offered on Claude Code only.
     assert {k: v for k, v in manifest.items() if k != "hooks"} == {
-        k: v for k, v in claude.items() if k not in listing_only
+        k: v for k, v in claude.items() if k not in listing_only | {"agents"}
     }
 
 

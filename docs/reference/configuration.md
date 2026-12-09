@@ -2,7 +2,7 @@
 
 > **Start here:** Use the section matching the command or payload you are checking. For everyday work, begin with the [documentation paths](../README.md). [Glossary](../concepts/glossary.md).
 
-Sidegraph has twenty-four environment variables. Everything else that varies (retrieval budgets) is
+Sidegraph has twenty-five environment variables. Everything else that varies (retrieval budgets) is
 a per-call parameter, not an environment/config setting.
 
 ## Environment variables
@@ -17,6 +17,7 @@ a per-call parameter, not an environment/config setting.
 | `SIDEGRAPH_CAPTURE_NUDGE` | unset | `host/hooks.py` (`stop` only). Set to `off` to disable the `Stop` block-to-distill nudge entirely — no other value has any effect. See [`reference/hooks.md`](hooks.md#sidegraph-stop). |
 | `SIDEGRAPH_RATIFY_NUDGE` | unset | `host/hooks.py` (`session_start` only). Set to `off` to disable the pending-ratification line entirely — no other value has any effect. See [`reference/hooks.md`](hooks.md#sidegraph-session-start). |
 | `SIDEGRAPH_SUBAGENT_BRIEF` | unset | `host/subagent.py` (`subagent_start` only). Set to `off` to stop the `SubagentStart` hook from giving each subagent the memory brief — no other value has any effect. See [`reference/hooks.md`](hooks.md#sidegraph-subagent-start). |
+| `SIDEGRAPH_MEMORY_HELPER` | unset | `host/hooks.py` (`session_start` only, on Claude Code). **Experimental.** Only the exact value `on` makes the SessionStart text ask the agent to start the `sidegraph:memory-helper` agent before it changes code. See [the memory helper](../integrations/claude-code.md#memory-helper). |
 | `SIDEGRAPH_BRIEFING_PROTOCOL` | unset | `host/briefing/core.py` (`sidegraph-session-briefing` only). **Experimental.** Only the exact value `on` adds the protocol block to the SessionStart briefing on Claude Code and Codex. See [`reference/hooks.md`](hooks.md#sidegraph-session-briefing). |
 | `SIDEGRAPH_BRIEFING_FRAMING` | unset | `host/briefing/core.py` (`sidegraph-session-briefing` only). **Experimental.** Only the exact value `on` adds the framing block to the SessionStart briefing on Claude Code and Codex. See [`reference/hooks.md`](hooks.md#sidegraph-session-briefing). |
 | `SIDEGRAPH_BRIEFING_WORKING_SET` | unset | `host/briefing/core.py` (`sidegraph-session-briefing` only). **Experimental.** Only the exact value `on` adds the working-set memory block to the SessionStart briefing on Claude Code and Codex. See [`reference/hooks.md`](hooks.md#sidegraph-session-briefing). |
@@ -56,7 +57,7 @@ The MCP server re-reads `graph.json` when the file is replaced or its modificati
 `SIDEGRAPH_GREP_NUDGE`, `SIDEGRAPH_CAPTURE_NUDGE`, `SIDEGRAPH_RATIFY_NUDGE`,
 `SIDEGRAPH_SUBAGENT_BRIEF` and `SIDEGRAPH_AGENT_BRIEF` disable only on the literal string `"off"`. `SIDEGRAPH_TELEMETRY` is more forgiving: it trims whitespace
 and compares case-insensitively, so `OFF` also disables recording.
-The eight `SIDEGRAPH_BRIEFING_*` flags are opt-ins and are on only for exactly `on`.
+The eight `SIDEGRAPH_BRIEFING_*` flags and `SIDEGRAPH_MEMORY_HELPER` are opt-ins and are on only for exactly `on`.
 `SIDEGRAPH_AUTO_ACCEPT` (deprecated) is the inverse convention — off unless it's exactly `"on"` — since an
 opt-in that removes a safety gate should default closed, not open. `SIDEGRAPH_RATIFY_POLICY` is
 neither: a three-value knob matched exactly (after trimming), failing safe to `manual`.

@@ -22,7 +22,7 @@ import sys
 import time
 
 # The exact PyPI pin the adapter launches: the version bump writes it, with the manifests.
-SOURCE = "sidegraph==0.40.0"
+SOURCE = "sidegraph==0.41.0"
 
 # The ``timeout`` (seconds) per event in the plugin's ``hooks.json``, pinned to it by a test.
 # The child gets the rest of the budget minus the margin, so a slow runtime ends as ``{}``; the

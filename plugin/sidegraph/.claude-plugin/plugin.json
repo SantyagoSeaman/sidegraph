@@ -1,7 +1,7 @@
 {
   "name": "sidegraph",
   "displayName": "Sidegraph",
-  "version": "0.40.0",
+  "version": "0.41.0",
   "description": "The project's decision graph for AI coding agents: decisions, rejected alternatives and gotchas, anchored to your code.",
   "author": { "name": "SantyagoSeaman", "url": "https://github.com/SantyagoSeaman" },
   "homepage": "https://github.com/SantyagoSeaman/sidegraph",
@@ -12,6 +12,7 @@
   "termsOfServiceUrl": "https://github.com/SantyagoSeaman/sidegraph/blob/main/LICENSE",
   "icon": "./.claude-plugin/icon.png",
   "license": "Apache-2.0",
+  "agents": ["./claude/agents/memory-helper.md"],
   "keywords": ["mcp", "decision-log", "adr", "knowledge-graph", "team-memory"],
   "classification": {
     "object_acted_on": ["code", "reference-docs"],

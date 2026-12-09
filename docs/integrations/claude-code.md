@@ -126,6 +126,7 @@ See the flag list, budgets, index gates and that result in the
 | `SIDEGRAPH_RATIFY_NUDGE` | unset | Set to `off` to disable the `SessionStart` pending-ratification line entirely (no other value has any effect). |
 | `SIDEGRAPH_SUBAGENT_BRIEF` | unset | Set to `off` to disable the `SubagentStart` memory brief entirely (no other value has any effect). |
 | `SIDEGRAPH_AGENT_BRIEF` | unset | Set to `off` to stop the `PreToolUse` hook adding records to a subagent's brief on an `Agent` call (no other value has any effect; on by default). In Claude Code's auto mode (`permission_mode: auto`) the hook leaves the call unchanged whatever this says. |
+| `SIDEGRAPH_MEMORY_HELPER` | unset | **Experimental.** Set to exactly `on` to have the agent start the [memory helper](#memory-helper) before it changes code. |
 | `SIDEGRAPH_AUTO_ACCEPT` | unset | **Deprecated** (use `SIDEGRAPH_RATIFY_POLICY=auto-all`; SessionStart and `sidegraph-doctor` warn when it is set in their environment; `propose_decisions` results carry a `deprecation` note while it is `on`). Set to `on` to land agent-proposed decisions/facts as `accepted` immediately, bypassing the ratification queue (no other value has any effect; domains are always exempt). See [`guides/capturing-decisions.md#4-auto-accept-opt-in`](../guides/capturing-decisions.md#4-auto-accept-opt-in). |
 
 A relative `SIDEGRAPH_DIR` is anchored to the **launch directory**: `CLAUDE_PROJECT_DIR` for the
@@ -136,6 +137,27 @@ parent directories, up to the repository's `.git` boundary (see
 `SIDEGRAPH_GRAPH` is resolved against the project of the store `SIDEGRAPH_DIR` names (the store's
 parent directory) by the CLI, the MCP server and the hooks. The `SIDEGRAPH_DIR` half is the crux of
 the cwd caveat below.
+
+## Memory helper
+
+**Experimental, off by default.** The plugin includes an agent, `sidegraph:memory-helper`, that
+searches the decision graph for the main agent. It tries several queries, reads what it finds in
+its own context and returns at most two rules for the task at hand.
+
+To turn it on, set `SIDEGRAPH_MEMORY_HELPER` to `on` in the `env` block of the project's
+`.claude/settings.json` or `.claude/settings.local.json`, and start a new session:
+
+```json
+{ "env": { "SIDEGRAPH_MEMORY_HELPER": "on" } }
+```
+
+The SessionStart text then asks the agent to start the helper once per task before it changes
+code, except for a comment or formatting fix. This replaces calling `get_task_context` and the
+check-plan skill itself. Expect each such task to take some seconds longer and to use more tokens:
+the helper runs on Sonnet. It has no tool that edits files or records; as in any session,
+`get_task_context` may refresh anchors after the code graph was rebuilt. Without the plugin's agent
+the text falls back to `get_task_context`. Leave `SIDEGRAPH_BRIEFING_PROTOCOL` off with the helper:
+that block asks the main agent to search as well.
 
 ## The cwd caveat
 

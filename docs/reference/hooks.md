@@ -268,6 +268,9 @@ Behavior:
    >
    > If a tool is listed only by name, load it first.
 
+   On Claude Code with `$SIDEGRAPH_MEMORY_HELPER` set to exactly `on`, the text asks the agent to
+   start the [memory helper](../integrations/claude-code.md#memory-helper) before it changes code.
+
    The read instruction asks for memory before searching to answer a question or plan a
    change. It applies to `find`, an MCP structure query and searches that name no file.
    Without that ordering cue, agents searched and read first. `retrieve_decisions(query=…)`

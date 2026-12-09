@@ -16,6 +16,8 @@ Use the setup page for your host, then [verify the installation](../guides/verif
 | [Kimi Code](kimi.md) | Manual `mcp.json` entry | Yes | No | No | No | No | Not supported |
 | [OpenCode V2](opencode.md) | Yes | Yes | No | No | No | No | See installation guide |
 
+The command-line rows were checked live on macOS with Sidegraph 0.40.0 on 2026-12-05: Claude Code 2.1.336, Codex CLI 0.173.0, Grok Build 1.0.100, Muse 1.4.25, Antigravity CLI 1.5.25, Kimi Code 2.9.0 and OpenCode 2.4.4. Each run confirmed MCP and, where the row says so, the session map and read-time records.
+
 Desktop cells come from macOS live runs with plugin 0.23.0: Code tab on 2026-10-31 and Codex view on 2026-11-02. The Codex run used a CLI-installed plugin and CLI-trusted hooks. See the [desktop guide](desktop-apps.md) for install and verification boundaries. Regular Claude chat, Cowork and ChatGPT Chat/Work are unsupported by Sidegraph.
 
 Windows wiring describes the shipped launcher, not a live test of every host on Windows. The [OS coverage matrix](../getting-started/installation.md#platform-coverage) distinguishes CI checks from host sessions. The installation guide gives the prerequisites. The host pages describe the boundaries of each delivery path. A Stop reminder asks the agent to propose learning. It does not automatically accept records.

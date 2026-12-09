@@ -88,21 +88,51 @@ CAPTURE_NUDGE = (
 # introduction, and in 6 of 6 with it first (a private sandbox corpus, 2026-12-03).
 # A symbol name works without its path.
 # Manual installations can lack the check-plan skill and hosts can defer tool loading.
-SESSION_START_INSTRUCTION = (
-    "Before you search or read files to answer a question about this project or to "
-    'plan a change, call retrieve_decisions(query="…") with a few words that name the topic.\n'
+_INTRODUCTION = (
     "Sidegraph is a plugin that keeps this project's decision graph: decisions, rejected "
     "alternatives and gotchas, anchored to the code and shared by sessions and agents. "
     "Use it to learn why things are the way they are before you change them, and to record "
     "what you learn.\n"
-    "Read: For files or symbols you are about to change, call get_task_context(files=[…]) with "
-    'repo-relative paths, or get_task_context(entities=[{"name": "…"}]) when you know a '
-    "symbol's name and not its file; there is no need to search for the path first. "
-    "Before a non-trivial change, run the sidegraph check-plan skill if it is available.\n"
+)
+_RECORD_AND_LOAD = (
     "Record: call propose_decisions for a choice you made, an approach you abandoned or a "
     "trap you found; call supersede_decision when a record became false.\n"
     "If a tool is listed only by name, load it first."
 )
+SESSION_START_INSTRUCTION = (
+    "Before you search or read files to answer a question about this project or to "
+    'plan a change, call retrieve_decisions(query="…") with a few words that name the topic.\n'
+    + _INTRODUCTION
+    + "Read: For files or symbols you are about to change, call get_task_context(files=[…]) with "
+    'repo-relative paths, or get_task_context(entities=[{"name": "…"}]) when you know a '
+    "symbol's name and not its file; there is no need to search for the path first. "
+    "Before a non-trivial change, run the sidegraph check-plan skill if it is available.\n"
+    + _RECORD_AND_LOAD
+)
+# The same text with $SIDEGRAPH_MEMORY_HELPER=on on Claude Code: the helper agent takes over the
+# search before a code change, so the sentences that ask the main agent for it are left out.
+# see design/superpowers/specs/2026-12-08-memory-helper-agent-design.md (D4)
+MEMORY_HELPER_INSTRUCTION = (
+    "Before you search or read files to answer a question about this project when no code will "
+    'change, call retrieve_decisions(query="…") with a few words that name the topic.\n'
+    "Before you change code, start the sidegraph:memory-helper agent with the Agent tool and "
+    "wait for its answer (run_in_background: false). Give it the whole request and the files "
+    "you expect to change. It searches Sidegraph for you, so do not search it yourself first. "
+    "It returns at most two project rules, or none. Check each rule against the code, then "
+    "follow it or say why not, and pass it on to any agent you hand the work to. Once per task "
+    "is enough; a comment or formatting fix needs none. If that agent is not available, call "
+    "get_task_context(files=[…]) with repo-relative paths instead.\n"
+    + _INTRODUCTION
+    + _RECORD_AND_LOAD
+)
+
+
+def session_start_instruction(host_family: str | None = None) -> str:
+    """The standing SessionStart text: with the memory helper only on Claude Code, opted in."""
+    family = _host_family() if host_family is None else host_family
+    if os.environ.get("SIDEGRAPH_MEMORY_HELPER") == "on" and family == "claude":
+        return MEMORY_HELPER_INSTRUCTION
+    return SESSION_START_INSTRUCTION
 
 
 def version_line() -> str:
@@ -1658,12 +1688,15 @@ def _session_integrity(
 
 
 def _render_session_start(
-    sections: Sequence[MapSection], status: Sequence[str], notices: Sequence[str]
+    sections: Sequence[MapSection],
+    status: Sequence[str],
+    notices: Sequence[str],
+    host_family: str | None = None,
 ) -> str:
     """Fit the opening instructions, running version, map, and due notices.
     See design/superpowers/specs/2026-10-03-host-wiring-checks-design.md (D1).
     """
-    head = f"{SESSION_START_INSTRUCTION}\n\n{version_line()}\n\n"
+    head = f"{session_start_instruction(host_family)}\n\n{version_line()}\n\n"
     return _fit_session_output(head, sections, status, notices)
 
 
